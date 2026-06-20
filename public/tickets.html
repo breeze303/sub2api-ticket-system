@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>工单系统</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Support Desk</p>
+          <h1>工单系统</h1>
+        </div>
+        <div class="top-actions">
+          <button class="ghost-btn compact top-refresh" id="refreshBtn" type="button">刷新</button>
+          <button class="icon-btn" id="themeToggle" type="button" title="切换暗黑模式" aria-label="切换暗黑模式">
+            <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20.3 14.6A8.4 8.4 0 0 1 9.4 3.7a8.6 8.6 0 1 0 10.9 10.9Z" />
+            </svg>
+            <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2.5v2.1M12 19.4v2.1M4.6 4.6l1.5 1.5M17.9 17.9l1.5 1.5M2.5 12h2.1M19.4 12h2.1M4.6 19.4l1.5-1.5M17.9 6.1l1.5-1.5" />
+            </svg>
+          </button>
+          <div class="session-pill" id="sessionPill">正在载入</div>
+        </div>
+      </header>
+
+      <main class="shell workbench-shell" id="mainShell">
+        <section class="panel tickets-panel workbench-panel">
+          <div class="panel-header responsive workbench-toolbar">
+            <div>
+              <h2 id="ticketListTitle">我的工单</h2>
+              <p id="ticketListHint">查看处理进度并继续补充信息。</p>
+            </div>
+            <div class="header-actions">
+              <button class="ghost-btn compact" id="newTicketToggle" type="button" aria-controls="composerPanel">新建工单</button>
+              <button class="ghost-btn compact hidden" id="adminToolsToggle" type="button" aria-controls="adminToolsPanel">管理工具</button>
+            </div>
+          </div>
+
+          <div class="ticket-board workbench-layout" id="ticketBoard">
+            <section class="panel admin-tools-panel hidden" id="adminToolsPanel">
+              <div id="summaryCards" class="summary-grid hidden"></div>
+
+              <form id="adminFilters" class="filter-bar hidden">
+                <label>
+                  <span>状态</span>
+                  <select id="filterStatus">
+                    <option value="all">全部</option>
+                    <option value="open">待处理</option>
+                    <option value="answered">已回复</option>
+                    <option value="closed">已关闭</option>
+                  </select>
+                </label>
+                <label>
+                  <span>分类</span>
+                  <select id="filterCategory">
+                    <option value="all">全部</option>
+                    <option value="account">账号问题</option>
+                    <option value="billing">充值/订阅</option>
+                    <option value="api">API 使用</option>
+                    <option value="bug">故障反馈</option>
+                    <option value="general">其他</option>
+                  </select>
+                </label>
+                <label>
+                  <span>优先级</span>
+                  <select id="filterPriority">
+                    <option value="all">全部</option>
+                    <option value="high">较急</option>
+                    <option value="normal">普通</option>
+                    <option value="low">不急</option>
+                  </select>
+                </label>
+                <label>
+                  <span>搜索</span>
+                  <input id="filterSearch" placeholder="标题、用户 ID、邮箱" />
+                </label>
+                <label>
+                  <span>用户 ID</span>
+                  <input id="filterUserId" placeholder="精确用户 ID" />
+                </label>
+                <div class="filter-actions">
+                  <button class="primary-btn compact" id="applyFiltersBtn" type="submit">筛选</button>
+                  <button class="ghost-btn compact" id="clearFiltersBtn" type="button">清除</button>
+                </div>
+              </form>
+            </section>
+            <aside class="ticket-queue list-rail" aria-labelledby="ticketListTitle">
+              <div id="emptyState" class="empty-state hidden">
+                <h3>还没有工单</h3>
+                <p>提交第一条工单后，它会出现在这里。</p>
+              </div>
+              <div id="ticketList" class="ticket-list"></div>
+              <div id="pagination" class="pagination hidden">
+                <button class="ghost-btn compact" id="prevPageBtn" type="button">上一页</button>
+                <span id="pageInfo">第 1 页</span>
+                <button class="ghost-btn compact" id="nextPageBtn" type="button">下一页</button>
+              </div>
+            </aside>
+            <section class="conversation-region" aria-label="工单详情">
+              <article id="ticketDetail" class="ticket-detail">
+                <div class="detail-placeholder">
+                  <h3>选择一个工单</h3>
+                  <p>左侧选择工单后，可查看消息记录、回复或关闭。</p>
+                </div>
+              </article>
+            </section>
+            <aside class="context-rail" aria-label="工单操作与上下文">
+              <div id="selectedTicketContext" class="selected-ticket-context"></div>
+
+              <section class="panel create-panel new-ticket-panel hidden" id="composerPanel">
+                <div class="panel-header">
+                  <div>
+                    <h2>新建工单</h2>
+                    <p>描述你遇到的问题，管理员会在这里回复。</p>
+                  </div>
+                </div>
+
+                <form id="ticketForm" class="form">
+                  <label>
+                    <span>标题</span>
+                    <input id="titleInput" name="title" maxlength="120" placeholder="例如：订阅无法使用" required />
+                  </label>
+
+                  <div class="form-grid">
+                    <label>
+                      <span>分类</span>
+                      <select id="categoryInput" name="category">
+                        <option value="account">账号问题</option>
+                        <option value="billing">充值/订阅</option>
+                        <option value="api">API 使用</option>
+                        <option value="bug">故障反馈</option>
+                        <option value="general">其他</option>
+                      </select>
+                    </label>
+
+                    <label>
+                      <span>优先级</span>
+                      <select id="priorityInput" name="priority">
+                        <option value="normal">普通</option>
+                        <option value="high">较急</option>
+                        <option value="low">不急</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <label>
+                    <span>问题描述</span>
+                    <textarea id="contentInput" name="content" rows="7" maxlength="5000" placeholder="请写清楚现象、账号、时间、报错信息等。" required></textarea>
+                  </label>
+
+                  <button class="primary-btn" type="submit">提交工单</button>
+                </form>
+              </section>
+            </aside>
+          </div>
+        </section>
+      </main>
+
+      <div id="toast" class="toast hidden"></div>
+    </div>
+    <script src="/tickets.js" type="module"></script>
+  </body>
+</html>
