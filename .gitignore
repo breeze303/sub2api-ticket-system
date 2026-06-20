@@ -1,0 +1,14 @@
+data/tickets.json
+data/tickets.sqlite*
+*.pid
+*.log
+node_modules/
+.env
+!.env.example
+.omo/*
+!.omo/qa/
+!.omo/qa/**
+.sisyphus/
+.playwright-mcp/
+test-results/
+*.png
