@@ -1,0 +1,12 @@
+services:
+  ticket-system:
+    build: .
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8787
+      SUB2API_BASE_URL: ${SUB2API_BASE_URL:?请在 .env 中设置 SUB2API_BASE_URL}
+    ports:
+      - "${PORT:-8787}:8787"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
