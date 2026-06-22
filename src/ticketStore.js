@@ -121,11 +121,19 @@ function rowToImage(row) {
 
 function rowToRechargePlan(row) {
   if (!row) return null
+  const paymentAmount = row.payment_amount ?? row.amount
+  const paymentCurrency = row.payment_currency || row.currency
+  const creditAmount = row.credit_amount ?? row.amount
+  const creditCurrency = row.credit_currency || row.currency
   return {
     id: row.id,
     title: row.title,
-    amount: Number(row.amount),
-    currency: row.currency,
+    payment_amount: Number(paymentAmount),
+    payment_currency: paymentCurrency,
+    credit_amount: Number(creditAmount),
+    credit_currency: creditCurrency,
+    amount: Number(paymentAmount),
+    currency: paymentCurrency,
     instructions: row.instructions || '',
     qr_image: {
       original_name: row.qr_original_name || '',
@@ -164,14 +172,22 @@ function rowToRechargeProofImage(row) {
 
 function rowToRechargeOrder(row) {
   if (!row) return null
+  const paymentAmount = row.payment_amount ?? row.amount
+  const paymentCurrency = row.payment_currency || row.currency
+  const creditAmount = row.credit_amount ?? row.amount
+  const creditCurrency = row.credit_currency || row.currency
   const order = {
     id: row.id,
     plan_id: row.plan_id,
     user_id: row.user_id,
     user_name: row.user_name || '',
     user_email: row.user_email || '',
-    amount: Number(row.amount),
-    currency: row.currency,
+    payment_amount: Number(paymentAmount),
+    payment_currency: paymentCurrency,
+    credit_amount: Number(creditAmount),
+    credit_currency: creditCurrency,
+    amount: Number(paymentAmount),
+    currency: paymentCurrency,
     plan_title: row.plan_title,
     status: row.status,
     payment_reference: row.payment_reference || '',
@@ -262,7 +278,16 @@ function normalizeRechargeAmount(value) {
 }
 
 function normalizeRechargeCurrency(value) {
-  return cleanString(value || 'CNY').toUpperCase()
+  return cleanString(value).toUpperCase()
+}
+
+function parseRechargeMoneyPair(input, amountField, currencyField, amountLabel, currencyLabel) {
+  const amount = normalizeRechargeAmount(input[amountField])
+  if (amount === null) return { error: `${amountLabel}必须大于 0` }
+  const currency = normalizeRechargeCurrency(input[currencyField])
+  if (!currency) return { error: `请填写${currencyLabel}` }
+  if (currency.length > 12) return { error: `${currencyLabel}不能超过 12 个字符` }
+  return { amount, currency }
 }
 
 function normalizeRechargeSortOrder(value) {
@@ -282,16 +307,43 @@ function validateRechargePlanInput(input, partial = false) {
     if (title.length > 80) return { error: '充值方案名称不能超过 80 个字符' }
     out.title = title
   }
-  if (!partial || Object.hasOwn(input, 'amount')) {
-    const amount = normalizeRechargeAmount(input.amount)
-    if (amount === null) return { error: '充值金额必须大于 0' }
-    out.amount = amount
-  }
-  if (!partial || Object.hasOwn(input, 'currency')) {
-    const currency = normalizeRechargeCurrency(input.currency)
-    if (!currency) return { error: '请填写充值币种' }
-    if (currency.length > 12) return { error: '充值币种不能超过 12 个字符' }
-    out.currency = currency
+  const splitFields = ['payment_amount', 'payment_currency', 'credit_amount', 'credit_currency']
+  const hasLegacyMoney = Object.hasOwn(input, 'amount') || Object.hasOwn(input, 'currency')
+  const presentSplitFields = splitFields.filter((field) => Object.hasOwn(input, field))
+  if (hasLegacyMoney && presentSplitFields.length > 0) return { error: '不能同时提交旧版金额字段和拆分金额字段' }
+  if (!partial && !hasLegacyMoney && presentSplitFields.length === 0) return { error: '请填写充值金额和币种' }
+  if (presentSplitFields.length > 0 && presentSplitFields.length !== splitFields.length) return { error: '拆分金额字段必须同时提交' }
+  if (presentSplitFields.length === splitFields.length) {
+    const payment = parseRechargeMoneyPair(input, 'payment_amount', 'payment_currency', '付款金额', '付款币种')
+    if (payment.error) return payment
+    const credit = parseRechargeMoneyPair(input, 'credit_amount', 'credit_currency', '发放金额', '发放币种')
+    if (credit.error) return credit
+    out.amount = payment.amount
+    out.currency = payment.currency
+    out.payment_amount = payment.amount
+    out.payment_currency = payment.currency
+    out.credit_amount = credit.amount
+    out.credit_currency = credit.currency
+  } else if (hasLegacyMoney) {
+    if (Object.hasOwn(input, 'amount')) {
+      const amount = normalizeRechargeAmount(input.amount)
+      if (amount === null) return { error: '充值金额必须大于 0' }
+      out.amount = amount
+      out.payment_amount = amount
+      out.credit_amount = amount
+    } else if (!partial) {
+      return { error: '充值金额必须大于 0' }
+    }
+    if (Object.hasOwn(input, 'currency')) {
+      const currency = normalizeRechargeCurrency(input.currency)
+      if (!currency) return { error: '请填写充值币种' }
+      if (currency.length > 12) return { error: '充值币种不能超过 12 个字符' }
+      out.currency = currency
+      out.payment_currency = currency
+      out.credit_currency = currency
+    } else if (!partial) {
+      return { error: '请填写充值币种' }
+    }
   }
   if (!partial || Object.hasOwn(input, 'instructions')) {
     const instructions = cleanString(input.instructions)
@@ -449,6 +501,10 @@ export class TicketStore {
         title TEXT NOT NULL,
         amount REAL NOT NULL CHECK (amount > 0),
         currency TEXT NOT NULL,
+        payment_amount REAL,
+        payment_currency TEXT,
+        credit_amount REAL,
+        credit_currency TEXT,
         instructions TEXT,
         qr_original_name TEXT,
         qr_mime_type TEXT NOT NULL,
@@ -475,6 +531,10 @@ export class TicketStore {
         user_email TEXT,
         amount REAL NOT NULL CHECK (amount > 0),
         currency TEXT NOT NULL,
+        payment_amount REAL,
+        payment_currency TEXT,
+        credit_amount REAL,
+        credit_currency TEXT,
         plan_title TEXT NOT NULL,
         status TEXT NOT NULL CHECK (status IN (
           'awaiting_proof',
@@ -549,6 +609,41 @@ export class TicketStore {
       CREATE INDEX IF NOT EXISTS idx_recharge_events_order_time ON recharge_events(order_id, created_at ASC);
       CREATE INDEX IF NOT EXISTS idx_recharge_events_plan_time ON recharge_events(plan_id, created_at ASC);
     `)
+    this.ensureColumn('recharge_plans', 'payment_amount', 'REAL')
+    this.ensureColumn('recharge_plans', 'payment_currency', 'TEXT')
+    this.ensureColumn('recharge_plans', 'credit_amount', 'REAL')
+    this.ensureColumn('recharge_plans', 'credit_currency', 'TEXT')
+    this.ensureColumn('recharge_orders', 'payment_amount', 'REAL')
+    this.ensureColumn('recharge_orders', 'payment_currency', 'TEXT')
+    this.ensureColumn('recharge_orders', 'credit_amount', 'REAL')
+    this.ensureColumn('recharge_orders', 'credit_currency', 'TEXT')
+    this.db.exec(`
+      UPDATE recharge_plans
+      SET payment_amount = COALESCE(payment_amount, amount),
+        payment_currency = COALESCE(payment_currency, currency),
+        credit_amount = COALESCE(credit_amount, amount),
+        credit_currency = COALESCE(credit_currency, currency)
+      WHERE payment_amount IS NULL
+        OR payment_currency IS NULL
+        OR credit_amount IS NULL
+        OR credit_currency IS NULL;
+
+      UPDATE recharge_orders
+      SET payment_amount = COALESCE(payment_amount, amount),
+        payment_currency = COALESCE(payment_currency, currency),
+        credit_amount = COALESCE(credit_amount, amount),
+        credit_currency = COALESCE(credit_currency, currency)
+      WHERE payment_amount IS NULL
+        OR payment_currency IS NULL
+        OR credit_amount IS NULL
+        OR credit_currency IS NULL;
+    `)
+  }
+
+  ensureColumn(table, column, definition) {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all()
+    if (columns.some((current) => current.name === column)) return
+    this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
   }
 
   importLegacyJSONIfEmpty() {
@@ -759,6 +854,10 @@ export class TicketStore {
       title: valid.title,
       amount: valid.amount,
       currency: valid.currency,
+      payment_amount: valid.payment_amount,
+      payment_currency: valid.payment_currency,
+      credit_amount: valid.credit_amount,
+      credit_currency: valid.credit_currency,
       instructions: valid.instructions,
       enabled: valid.enabled,
       sort_order: valid.sort_order,
@@ -768,16 +867,20 @@ export class TicketStore {
     this.transaction(() => {
       this.db.prepare(`
         INSERT INTO recharge_plans (
-          id, title, amount, currency, instructions, qr_original_name, qr_mime_type,
-          qr_size_bytes, qr_content, enabled, sort_order, created_by_role, created_by_id,
-          created_by_name, updated_by_role, updated_by_id, updated_by_name, created_at,
-          updated_at, disabled_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          id, title, amount, currency, payment_amount, payment_currency, credit_amount,
+          credit_currency, instructions, qr_original_name, qr_mime_type, qr_size_bytes,
+          qr_content, enabled, sort_order, created_by_role, created_by_id, created_by_name,
+          updated_by_role, updated_by_id, updated_by_name, created_at, updated_at, disabled_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         plan.id,
         plan.title,
         plan.amount,
         plan.currency,
+        plan.payment_amount,
+        plan.payment_currency,
+        plan.credit_amount,
+        plan.credit_currency,
         plan.instructions,
         valid.qr_image.original_name,
         valid.qr_image.mime_type,
@@ -821,6 +924,10 @@ export class TicketStore {
       title: Object.hasOwn(valid, 'title') ? valid.title : current.title,
       amount: Object.hasOwn(valid, 'amount') ? valid.amount : current.amount,
       currency: Object.hasOwn(valid, 'currency') ? valid.currency : current.currency,
+      payment_amount: Object.hasOwn(valid, 'payment_amount') ? valid.payment_amount : Object.hasOwn(valid, 'amount') ? valid.amount : current.payment_amount ?? current.amount,
+      payment_currency: Object.hasOwn(valid, 'payment_currency') ? valid.payment_currency : Object.hasOwn(valid, 'currency') ? valid.currency : current.payment_currency || current.currency,
+      credit_amount: Object.hasOwn(valid, 'credit_amount') ? valid.credit_amount : Object.hasOwn(valid, 'amount') ? valid.amount : current.credit_amount ?? current.amount,
+      credit_currency: Object.hasOwn(valid, 'credit_currency') ? valid.credit_currency : Object.hasOwn(valid, 'currency') ? valid.currency : current.credit_currency || current.currency,
       instructions: Object.hasOwn(valid, 'instructions') ? valid.instructions : current.instructions || '',
       enabled: Object.hasOwn(valid, 'enabled') ? valid.enabled : current.enabled,
       sort_order: Object.hasOwn(valid, 'sort_order') ? valid.sort_order : current.sort_order,
@@ -832,7 +939,8 @@ export class TicketStore {
     this.transaction(() => {
       this.db.prepare(`
         UPDATE recharge_plans
-        SET title = ?, amount = ?, currency = ?, instructions = ?,
+        SET title = ?, amount = ?, currency = ?, payment_amount = ?, payment_currency = ?,
+          credit_amount = ?, credit_currency = ?, instructions = ?,
           qr_original_name = ?, qr_mime_type = ?, qr_size_bytes = ?, qr_content = ?,
           enabled = ?, sort_order = ?, updated_by_role = ?, updated_by_id = ?,
           updated_by_name = ?, updated_at = ?,
@@ -842,6 +950,10 @@ export class TicketStore {
         next.title,
         next.amount,
         next.currency,
+        next.payment_amount,
+        next.payment_currency,
+        next.credit_amount,
+        next.credit_currency,
         next.instructions,
         next.qr_original_name,
         next.qr_mime_type,
@@ -923,12 +1035,13 @@ export class TicketStore {
     this.transaction(() => {
       this.db.prepare(`
         INSERT INTO recharge_orders (
-          id, plan_id, user_id, user_name, user_email, amount, currency, plan_title,
-          status, payment_reference, proof_image_id, admin_note, reject_reason,
-          redeem_code, idempotency_key, sub2api_redeem_id, sub2api_result_json,
-          sub2api_error, credit_attempt_count, created_at, updated_at, submitted_at,
-          approved_at, crediting_at, credited_at, rejected_at, cancelled_at, expired_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          id, plan_id, user_id, user_name, user_email, amount, currency, payment_amount,
+          payment_currency, credit_amount, credit_currency, plan_title, status,
+          payment_reference, proof_image_id, admin_note, reject_reason, redeem_code,
+          idempotency_key, sub2api_redeem_id, sub2api_result_json, sub2api_error,
+          credit_attempt_count, created_at, updated_at, submitted_at, approved_at,
+          crediting_at, credited_at, rejected_at, cancelled_at, expired_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         order.id,
         plan.id,
@@ -937,6 +1050,10 @@ export class TicketStore {
         actor.email || '',
         plan.amount,
         plan.currency,
+        plan.payment_amount ?? plan.amount,
+        plan.payment_currency || plan.currency,
+        plan.credit_amount ?? plan.amount,
+        plan.credit_currency || plan.currency,
         plan.title,
         'awaiting_proof',
         null,
@@ -1066,12 +1183,15 @@ export class TicketStore {
     }
     const clauses = [`(${timestampClauses.map((clause) => `(${clause})`).join(' OR ')})`]
     if (currency) {
-      clauses.push('currency = ?')
+      clauses.push('COALESCE(payment_currency, currency) = ?')
       params.push(currency)
     }
 
     const rows = this.db.prepare(`
-      SELECT id, plan_id, user_id, amount, currency, plan_title, status,
+      SELECT id, plan_id, user_id,
+        COALESCE(payment_amount, amount) AS payment_amount,
+        COALESCE(payment_currency, currency) AS payment_currency,
+        plan_title, status,
         updated_at, submitted_at, approved_at, crediting_at, credited_at,
         rejected_at, cancelled_at, expired_at
       FROM recharge_orders
@@ -1090,64 +1210,74 @@ export class TicketStore {
       if (pipelineTimestamp >= from && pipelineTimestamp < to) {
         const pipelineEntry = pipelineStats.get(row.status)
         pipelineEntry.count += 1
-        pipelineEntry.amounts.set(row.currency, (pipelineEntry.amounts.get(row.currency) || 0) + moneyToCents(row.amount))
+        pipelineEntry.amounts.set(row.payment_currency, (pipelineEntry.amounts.get(row.payment_currency) || 0) + moneyToCents(row.payment_amount))
       }
 
       if (row.status !== 'credited') continue
       const creditedAt = cleanString(row.credited_at)
       if (!creditedAt || creditedAt < from || creditedAt >= to) continue
 
-      const amountCents = moneyToCents(row.amount)
+      const amountCents = moneyToCents(row.payment_amount)
       const day = creditedAt.slice(0, 10)
 
-      const currencyStat = currencyStats.get(row.currency) || { credited_amount_cents: 0, credited_count: 0 }
-      currencyStat.credited_amount_cents += amountCents
-      currencyStat.credited_count += 1
-      currencyStats.set(row.currency, currencyStat)
+      const currencyStat = currencyStats.get(row.payment_currency) || { payment_amount_cents: 0, payment_count: 0 }
+      currencyStat.payment_amount_cents += amountCents
+      currencyStat.payment_count += 1
+      currencyStats.set(row.payment_currency, currencyStat)
 
-      const dailyKey = `${day}:${row.currency}`
-      const dailyStat = dailyStats.get(dailyKey) || { date: day, currency: row.currency, credited_amount_cents: 0, credited_count: 0 }
-      dailyStat.credited_amount_cents += amountCents
-      dailyStat.credited_count += 1
+      const dailyKey = `${day}:${row.payment_currency}`
+      const dailyStat = dailyStats.get(dailyKey) || { date: day, currency: row.payment_currency, payment_amount_cents: 0, payment_count: 0 }
+      dailyStat.payment_amount_cents += amountCents
+      dailyStat.payment_count += 1
       dailyStats.set(dailyKey, dailyStat)
 
-      const planKey = `${row.plan_id}:${row.currency}`
+      const planKey = `${row.plan_id}:${row.payment_currency}`
       const planStat = topPlans.get(planKey) || {
         plan_id: row.plan_id,
         plan_title: row.plan_title,
-        currency: row.currency,
-        credited_amount_cents: 0,
-        credited_count: 0,
+        currency: row.payment_currency,
+        payment_amount_cents: 0,
+        payment_count: 0,
       }
-      planStat.credited_amount_cents += amountCents
-      planStat.credited_count += 1
+      planStat.payment_amount_cents += amountCents
+      planStat.payment_count += 1
       topPlans.set(planKey, planStat)
 
-      const userKey = `${row.user_id}:${row.currency}`
+      const userKey = `${row.user_id}:${row.payment_currency}`
       const userStat = topUsers.get(userKey) || {
         masked_user_id: maskRevenueUserId(row.user_id),
-        currency: row.currency,
-        credited_amount_cents: 0,
-        credited_count: 0,
+        currency: row.payment_currency,
+        payment_amount_cents: 0,
+        payment_count: 0,
       }
-      userStat.credited_amount_cents += amountCents
-      userStat.credited_count += 1
+      userStat.payment_amount_cents += amountCents
+      userStat.payment_count += 1
       topUsers.set(userKey, userStat)
     }
 
     const currencies = [...currencyStats.entries()]
-      .map(([currencyCode, stat]) => ({
-        currency: currencyCode,
-        credited_amount: centsToMoney(stat.credited_amount_cents),
-        credited_count: stat.credited_count,
-        average_credited_amount: roundMoney(stat.credited_count ? stat.credited_amount_cents / stat.credited_count / 100 : 0),
-      }))
+      .map(([currencyCode, stat]) => {
+        const paymentAmount = centsToMoney(stat.payment_amount_cents)
+        const averagePaymentAmount = roundMoney(stat.payment_count ? stat.payment_amount_cents / stat.payment_count / 100 : 0)
+        return {
+          currency: currencyCode,
+          payment_amount: paymentAmount,
+          payment_count: stat.payment_count,
+          average_payment_amount: averagePaymentAmount,
+          credited_amount: paymentAmount,
+          credited_count: stat.payment_count,
+          average_credited_amount: averagePaymentAmount,
+        }
+      })
       .sort((left, right) => left.currency.localeCompare(right.currency))
 
     const pipeline_snapshot = RECHARGE_REVENUE_STATUSES.map((status) => {
       const stat = pipelineStats.get(status)
       const amounts = [...stat.amounts.entries()]
-        .map(([currencyCode, amountCents]) => ({ currency: currencyCode, amount: centsToMoney(amountCents) }))
+        .map(([currencyCode, amountCents]) => {
+          const paymentAmount = centsToMoney(amountCents)
+          return { currency: currencyCode, payment_amount: paymentAmount, amount: paymentAmount }
+        })
         .sort((left, right) => left.currency.localeCompare(right.currency))
 
       return {
@@ -1158,32 +1288,47 @@ export class TicketStore {
     })
 
     const daily_series = [...dailyStats.values()]
-      .map((stat) => ({
-        date: stat.date,
-        currency: stat.currency,
-        credited_amount: centsToMoney(stat.credited_amount_cents),
-        credited_count: stat.credited_count,
-      }))
+      .map((stat) => {
+        const paymentAmount = centsToMoney(stat.payment_amount_cents)
+        return {
+          date: stat.date,
+          currency: stat.currency,
+          payment_amount: paymentAmount,
+          payment_count: stat.payment_count,
+          credited_amount: paymentAmount,
+          credited_count: stat.payment_count,
+        }
+      })
       .sort((left, right) => left.date.localeCompare(right.date) || left.currency.localeCompare(right.currency))
 
     const top_plans = [...topPlans.values()]
-      .map((stat) => ({
-        plan_id: stat.plan_id,
-        plan_title: stat.plan_title,
-        currency: stat.currency,
-        credited_amount: centsToMoney(stat.credited_amount_cents),
-        credited_count: stat.credited_count,
-      }))
-      .sort((left, right) => right.credited_amount - left.credited_amount || right.credited_count - left.credited_count || left.plan_title.localeCompare(right.plan_title) || left.plan_id.localeCompare(right.plan_id))
+      .map((stat) => {
+        const paymentAmount = centsToMoney(stat.payment_amount_cents)
+        return {
+          plan_id: stat.plan_id,
+          plan_title: stat.plan_title,
+          currency: stat.currency,
+          payment_amount: paymentAmount,
+          payment_count: stat.payment_count,
+          credited_amount: paymentAmount,
+          credited_count: stat.payment_count,
+        }
+      })
+      .sort((left, right) => right.payment_amount - left.payment_amount || right.payment_count - left.payment_count || left.plan_title.localeCompare(right.plan_title) || left.plan_id.localeCompare(right.plan_id))
 
     const top_users = [...topUsers.values()]
-      .map((stat) => ({
-        masked_user_id: stat.masked_user_id,
-        currency: stat.currency,
-        credited_amount: centsToMoney(stat.credited_amount_cents),
-        credited_count: stat.credited_count,
-      }))
-      .sort((left, right) => right.credited_amount - left.credited_amount || right.credited_count - left.credited_count || left.masked_user_id.localeCompare(right.masked_user_id))
+      .map((stat) => {
+        const paymentAmount = centsToMoney(stat.payment_amount_cents)
+        return {
+          masked_user_id: stat.masked_user_id,
+          currency: stat.currency,
+          payment_amount: paymentAmount,
+          payment_count: stat.payment_count,
+          credited_amount: paymentAmount,
+          credited_count: stat.payment_count,
+        }
+      })
+      .sort((left, right) => right.payment_amount - left.payment_amount || right.payment_count - left.payment_count || left.masked_user_id.localeCompare(right.masked_user_id))
 
     return {
       range: {

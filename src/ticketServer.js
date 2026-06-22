@@ -208,7 +208,6 @@ function normalizeRechargeQrImage(image, maxBytes = DEFAULT_QR_IMAGE_BYTES) {
 
 function normalizeRechargePlanBody(body, { partial = false, maxQrBytes = DEFAULT_QR_IMAGE_BYTES } = {}) {
   const input = { ...body }
-  if (!partial && !Object.hasOwn(input, 'currency')) return { error: '请填写充值币种' }
   if (!partial || Object.hasOwn(input, 'qr_image')) {
     const imageResult = normalizeRechargeQrImage(input.qr_image, maxQrBytes)
     if (imageResult.error) return { error: imageResult.error }
@@ -227,6 +226,10 @@ function rejectUnexpectedKeys(body, allowed, message) {
 function publicRechargePlan(plan) {
   return {
     id: plan.id,
+    payment_amount: plan.payment_amount,
+    payment_currency: plan.payment_currency,
+    credit_amount: plan.credit_amount,
+    credit_currency: plan.credit_currency,
     amount: plan.amount,
     currency: plan.currency,
     title: plan.title,
@@ -526,7 +529,7 @@ async function creditRechargeOrder(context, actor, orderId, { approve = false, n
     const response = await context.sub2apiAdminClient.createAndRedeemBalance({
       orderId: order.id,
       userId: toPositiveSafeInteger(order.user_id, '用户 ID'),
-      amount: order.amount,
+      amount: order.credit_amount,
       notes: buildRechargeCreditNotes(order, note),
       attempt,
     })

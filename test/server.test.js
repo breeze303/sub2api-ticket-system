@@ -5,6 +5,7 @@ import { Readable } from 'node:stream'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { TicketStore } from '../src/ticketStore.js'
 import { createHandler } from '../src/ticketServer.js'
 
@@ -299,7 +300,7 @@ function seedRevenueStatsRows(store) {
     { id: 'rev-submitted', plan: planCny, amount: 20, currency: 'CNY', status: 'submitted', submitted_at: '2026-06-10T12:00:00.000Z' },
     { id: 'rev-approved', plan: planCny, amount: 30, currency: 'CNY', status: 'approved', approved_at: '2026-06-10T12:00:00.000Z' },
     { id: 'rev-crediting', plan: planCny, amount: 40, currency: 'CNY', status: 'crediting', crediting_at: '2026-06-10T12:00:00.000Z' },
-    { id: 'rev-credited-cny', plan: planCny, amount: 50, currency: 'CNY', status: 'credited', credited_at: '2026-06-10T12:00:00.000Z' },
+    { id: 'rev-credited-cny', plan: planCny, amount: 50, currency: 'CNY', payment_amount: 1, payment_currency: 'CNY', credit_amount: 10, credit_currency: 'USD', status: 'credited', credited_at: '2026-06-10T12:00:00.000Z' },
     { id: 'rev-credit-failed', plan: planUsd, amount: 6, currency: 'USD', status: 'credit_failed' },
     { id: 'rev-rejected', plan: planCny, amount: 70, currency: 'CNY', status: 'rejected', rejected_at: '2026-06-10T12:00:00.000Z' },
     { id: 'rev-cancelled', plan: planUsd, amount: 7, currency: 'USD', status: 'cancelled', cancelled_at: '2026-06-10T12:00:00.000Z' },
@@ -309,12 +310,13 @@ function seedRevenueStatsRows(store) {
   ]
   const insert = store.db.prepare(`
     INSERT INTO recharge_orders (
-      id, plan_id, user_id, user_name, user_email, amount, currency, plan_title, status,
+      id, plan_id, user_id, user_name, user_email, amount, currency, payment_amount,
+      payment_currency, credit_amount, credit_currency, plan_title, status,
       payment_reference, proof_image_id, admin_note, reject_reason, redeem_code,
       idempotency_key, sub2api_redeem_id, sub2api_result_json, sub2api_error,
       credit_attempt_count, created_at, updated_at, submitted_at, approved_at,
       crediting_at, credited_at, rejected_at, cancelled_at, expired_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   for (const row of rows) {
     insert.run(
@@ -325,6 +327,10 @@ function seedRevenueStatsRows(store) {
       base.user_email,
       row.amount,
       row.currency,
+      row.payment_amount ?? row.amount,
+      row.payment_currency || row.currency,
+      row.credit_amount ?? row.amount,
+      row.credit_currency || row.currency,
       row.plan.title,
       row.status,
       base.payment_reference,
@@ -382,6 +388,143 @@ function assertNoRechargeCreditAdminFields(order, forbiddenText = []) {
   for (const value of forbiddenText) {
     assert.equal(text.includes(value), false)
   }
+}
+
+function seedOldRechargeSchema(dbPath) {
+  const db = new DatabaseSync(dbPath)
+  db.exec(`
+    CREATE TABLE recharge_plans (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      amount REAL NOT NULL CHECK (amount > 0),
+      currency TEXT NOT NULL,
+      instructions TEXT,
+      qr_original_name TEXT,
+      qr_mime_type TEXT NOT NULL,
+      qr_size_bytes INTEGER NOT NULL,
+      qr_content BLOB NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_by_role TEXT NOT NULL,
+      created_by_id TEXT NOT NULL,
+      created_by_name TEXT,
+      updated_by_role TEXT NOT NULL,
+      updated_by_id TEXT NOT NULL,
+      updated_by_name TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      disabled_at TEXT
+    );
+
+    CREATE TABLE recharge_orders (
+      id TEXT PRIMARY KEY,
+      plan_id TEXT NOT NULL REFERENCES recharge_plans(id) ON DELETE RESTRICT,
+      user_id TEXT NOT NULL,
+      user_name TEXT,
+      user_email TEXT,
+      amount REAL NOT NULL CHECK (amount > 0),
+      currency TEXT NOT NULL,
+      plan_title TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN (
+        'awaiting_proof',
+        'submitted',
+        'approved',
+        'crediting',
+        'credited',
+        'rejected',
+        'credit_failed',
+        'cancelled',
+        'expired'
+      )),
+      payment_reference TEXT,
+      proof_image_id TEXT,
+      admin_note TEXT,
+      reject_reason TEXT,
+      redeem_code TEXT NOT NULL UNIQUE,
+      idempotency_key TEXT,
+      sub2api_redeem_id TEXT,
+      sub2api_result_json TEXT,
+      sub2api_error TEXT,
+      credit_attempt_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      submitted_at TEXT,
+      approved_at TEXT,
+      crediting_at TEXT,
+      credited_at TEXT,
+      rejected_at TEXT,
+      cancelled_at TEXT,
+      expired_at TEXT
+    );
+  `)
+  db.prepare(`
+    INSERT INTO recharge_plans (
+      id, title, amount, currency, instructions, qr_original_name, qr_mime_type,
+      qr_size_bytes, qr_content, enabled, sort_order, created_by_role, created_by_id,
+      created_by_name, updated_by_role, updated_by_id, updated_by_name, created_at,
+      updated_at, disabled_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    'old-plan',
+    '旧固定 88 元',
+    88,
+    'CNY',
+    '旧库扫码付款',
+    'qr.png',
+    'image/png',
+    68,
+    Buffer.from(validPngBase64, 'base64'),
+    1,
+    1,
+    'admin',
+    '9',
+    'root',
+    'admin',
+    '9',
+    'root',
+    '2026-06-01T00:00:00.000Z',
+    '2026-06-01T00:00:00.000Z',
+    null,
+  )
+  db.prepare(`
+    INSERT INTO recharge_orders (
+      id, plan_id, user_id, user_name, user_email, amount, currency, plan_title, status,
+      payment_reference, proof_image_id, admin_note, reject_reason, redeem_code,
+      idempotency_key, sub2api_redeem_id, sub2api_result_json, sub2api_error,
+      credit_attempt_count, created_at, updated_at, submitted_at, approved_at,
+      crediting_at, credited_at, rejected_at, cancelled_at, expired_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    'old-order',
+    'old-plan',
+    '1',
+    'alice',
+    'alice@example.com',
+    88,
+    'CNY',
+    '旧固定 88 元',
+    'awaiting_proof',
+    null,
+    null,
+    null,
+    null,
+    'ticket_recharge_old_order',
+    null,
+    null,
+    null,
+    null,
+    0,
+    '2026-06-01T00:00:00.000Z',
+    '2026-06-01T00:00:00.000Z',
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+  )
+  db.close()
 }
 
 test('static page routes split tickets and payments', async () => {
@@ -713,7 +856,7 @@ test('session and recharge errors do not expose admin api key', async () => {
   )
 })
 
-test('admin revenue stats separates currencies counts pipeline and omits private fields', async () => {
+test('admin revenue stats uses revenue payment amount basis while separating currencies counts pipeline and omitting private fields', async () => {
   const { store, handler } = buildHarnessWithFetch(buildFetch(), {
     rechargeConfig: { adminApiKey: 'admin-deadbeefcafebabe' },
     revenueStatsNow: '2026-06-20T00:00:00.000Z',
@@ -734,20 +877,20 @@ test('admin revenue stats separates currencies counts pipeline and omits private
   })
   assert.equal(stats.generated_at, '2026-06-20T00:00:00.000Z')
   assert.deepEqual(stats.currencies, [
-    { currency: 'CNY', credited_amount: 50, credited_count: 1, average_credited_amount: 50 },
-    { currency: 'USD', credited_amount: 8.25, credited_count: 1, average_credited_amount: 8.25 },
+    { currency: 'CNY', payment_amount: 1, payment_count: 1, average_payment_amount: 1, credited_amount: 1, credited_count: 1, average_credited_amount: 1 },
+    { currency: 'USD', payment_amount: 8.25, payment_count: 1, average_payment_amount: 8.25, credited_amount: 8.25, credited_count: 1, average_credited_amount: 8.25 },
   ])
   assert.deepEqual(stats.daily_series, [
-    { date: '2026-06-10', currency: 'CNY', credited_amount: 50, credited_count: 1 },
-    { date: '2026-06-11', currency: 'USD', credited_amount: 8.25, credited_count: 1 },
+    { date: '2026-06-10', currency: 'CNY', payment_amount: 1, payment_count: 1, credited_amount: 1, credited_count: 1 },
+    { date: '2026-06-11', currency: 'USD', payment_amount: 8.25, payment_count: 1, credited_amount: 8.25, credited_count: 1 },
   ])
   assert.deepEqual(stats.top_plans, [
-    { plan_id: planCny.id, plan_title: 'CNY 套餐', currency: 'CNY', credited_amount: 50, credited_count: 1 },
-    { plan_id: planUsd.id, plan_title: 'USD 套餐', currency: 'USD', credited_amount: 8.25, credited_count: 1 },
+    { plan_id: planUsd.id, plan_title: 'USD 套餐', currency: 'USD', payment_amount: 8.25, payment_count: 1, credited_amount: 8.25, credited_count: 1 },
+    { plan_id: planCny.id, plan_title: 'CNY 套餐', currency: 'CNY', payment_amount: 1, payment_count: 1, credited_amount: 1, credited_count: 1 },
   ])
   assert.deepEqual(stats.top_users, [
-    { masked_user_id: 'user_e4431691', currency: 'CNY', credited_amount: 50, credited_count: 1 },
-    { masked_user_id: 'user_e4431691', currency: 'USD', credited_amount: 8.25, credited_count: 1 },
+    { masked_user_id: 'user_e4431691', currency: 'USD', payment_amount: 8.25, payment_count: 1, credited_amount: 8.25, credited_count: 1 },
+    { masked_user_id: 'user_e4431691', currency: 'CNY', payment_amount: 1, payment_count: 1, credited_amount: 1, credited_count: 1 },
   ])
   assert.deepEqual(Object.fromEntries(stats.pipeline_snapshot.map((entry) => [entry.status, entry.count])), {
     awaiting_proof: 1,
@@ -761,15 +904,17 @@ test('admin revenue stats separates currencies counts pipeline and omits private
     expired: 1,
   })
   assert.deepEqual(stats.pipeline_snapshot.find((entry) => entry.status === 'credited').amounts, [
-    { currency: 'CNY', amount: 50 },
-    { currency: 'USD', amount: 8.25 },
+    { currency: 'CNY', payment_amount: 1, amount: 1 },
+    { currency: 'USD', payment_amount: 8.25, amount: 8.25 },
   ])
+  assert.equal(JSON.stringify(stats.currencies).includes('10'), false)
 
   const cnyOnly = await invoke(handler, {
     url: '/api/admin/revenue/stats?token=admin-token&from=2026-06-10T00:00:00.000Z&to=2026-06-12T00:00:00.000Z&currency=cny',
   })
   assert.equal(cnyOnly.statusCode, 200)
   assert.deepEqual(jsonResponse(cnyOnly).currencies.map((item) => item.currency), ['CNY'])
+  assert.deepEqual(jsonResponse(cnyOnly).currencies.map((item) => item.payment_amount), [1])
   assert.deepEqual(jsonResponse(cnyOnly).pipeline_snapshot.find((entry) => entry.status === 'cancelled').amounts, [])
 
   assertNoKeysDeep(stats, [
@@ -967,6 +1112,47 @@ test('admin recharge plan api creates fixed qr plan', async () => {
   store.close()
 })
 
+test('ticket store migrates old recharge amounts into split payment and credit fields', () => {
+  const dbPath = tempPath('old-recharge.sqlite')
+  seedOldRechargeSchema(dbPath)
+
+  const store = new TicketStore(dbPath)
+  const planColumns = store.db.prepare('PRAGMA table_info(recharge_plans)').all().map((column) => column.name)
+  const orderColumns = store.db.prepare('PRAGMA table_info(recharge_orders)').all().map((column) => column.name)
+  for (const column of ['payment_amount', 'payment_currency', 'credit_amount', 'credit_currency']) {
+    assert.equal(planColumns.includes(column), true)
+    assert.equal(orderColumns.includes(column), true)
+  }
+
+  const planRow = store.db.prepare('SELECT * FROM recharge_plans WHERE id = ?').get('old-plan')
+  assert.equal(planRow.payment_amount, 88)
+  assert.equal(planRow.payment_currency, 'CNY')
+  assert.equal(planRow.credit_amount, 88)
+  assert.equal(planRow.credit_currency, 'CNY')
+  const orderRow = store.db.prepare('SELECT * FROM recharge_orders WHERE id = ?').get('old-order')
+  assert.equal(orderRow.payment_amount, 88)
+  assert.equal(orderRow.payment_currency, 'CNY')
+  assert.equal(orderRow.credit_amount, 88)
+  assert.equal(orderRow.credit_currency, 'CNY')
+
+  const { plans } = store.listRechargePlans({ actor: { role: 'admin', id: '9' }, includeDisabled: true })
+  assert.equal(plans[0].payment_amount, 88)
+  assert.equal(plans[0].payment_currency, 'CNY')
+  assert.equal(plans[0].credit_amount, 88)
+  assert.equal(plans[0].credit_currency, 'CNY')
+  assert.equal(plans[0].amount, 88)
+  assert.equal(plans[0].currency, 'CNY')
+
+  const order = store.getRechargeOrder({ role: 'admin', id: '9' }, 'old-order').order
+  assert.equal(order.payment_amount, 88)
+  assert.equal(order.payment_currency, 'CNY')
+  assert.equal(order.credit_amount, 88)
+  assert.equal(order.credit_currency, 'CNY')
+  assert.equal(order.amount, 88)
+  assert.equal(order.currency, 'CNY')
+  store.close()
+})
+
 test('admin recharge plan api can list patch disable and enable plan', async () => {
   const { store, handler } = buildHarness()
   const created = await invoke(handler, {
@@ -990,8 +1176,26 @@ test('admin recharge plan api can list patch disable and enable plan', async () 
   })
   assert.equal(patched.statusCode, 200)
   assert.equal(jsonResponse(patched).plan.amount, 100)
+  assert.equal(jsonResponse(patched).plan.currency, 'CNY')
+  assert.equal(jsonResponse(patched).plan.payment_amount, 100)
+  assert.equal(jsonResponse(patched).plan.payment_currency, 'CNY')
+  assert.equal(jsonResponse(patched).plan.credit_amount, 100)
+  assert.equal(jsonResponse(patched).plan.credit_currency, 'CNY')
   assert.equal(jsonResponse(patched).plan.title, '固定 100 元')
   assert.equal(jsonResponse(patched).plan.sort_order, 5)
+
+  const patchedCurrency = await invoke(handler, {
+    method: 'PATCH',
+    url: `/api/admin/recharge/plans/${id}?token=admin-token`,
+    body: JSON.stringify({ currency: 'USD' }),
+  })
+  assert.equal(patchedCurrency.statusCode, 200)
+  assert.equal(jsonResponse(patchedCurrency).plan.amount, 100)
+  assert.equal(jsonResponse(patchedCurrency).plan.currency, 'USD')
+  assert.equal(jsonResponse(patchedCurrency).plan.payment_amount, 100)
+  assert.equal(jsonResponse(patchedCurrency).plan.payment_currency, 'USD')
+  assert.equal(jsonResponse(patchedCurrency).plan.credit_amount, 100)
+  assert.equal(jsonResponse(patchedCurrency).plan.credit_currency, 'USD')
 
   const disabled = await invoke(handler, {
     method: 'POST',
@@ -1262,6 +1466,10 @@ test('user recharge api creates order from fixed plan and submits proof', async 
   assert.deepEqual(jsonResponse(plans).plans.map((plan) => ({
     id: plan.id,
     title: plan.title,
+    payment_amount: plan.payment_amount,
+    payment_currency: plan.payment_currency,
+    credit_amount: plan.credit_amount,
+    credit_currency: plan.credit_currency,
     amount: plan.amount,
     currency: plan.currency,
     instructions: plan.instructions,
@@ -1269,11 +1477,17 @@ test('user recharge api creates order from fixed plan and submits proof', async 
   })), [{
     id: planId,
     title: '固定 50 元',
+    payment_amount: 50,
+    payment_currency: 'CNY',
+    credit_amount: 50,
+    credit_currency: 'CNY',
     amount: 50,
     currency: 'CNY',
     instructions: '扫码付款后上传截图',
     qr_url: `/api/recharge/plans/${planId}/qr`,
   }])
+  assert.equal(Object.hasOwn(jsonResponse(plans).plans[0], 'qr_image'), false)
+  assert.equal(Object.hasOwn(jsonResponse(plans).plans[0], 'created_by_id'), false)
   assert.equal(JSON.stringify(jsonResponse(plans)).includes(validPngBase64), false)
 
   const qr = await invoke(handler, { url: `/api/recharge/plans/${planId}/qr?token=user-token` })
@@ -1718,6 +1932,186 @@ test('admin recharge credit api approves submitted proof through sub2api', async
   assert.equal(userList.statusCode, 200)
   assert.equal(jsonResponse(userList).orders[0].status, 'credited')
   assertNoRechargeCreditAdminFields(jsonResponse(userList).orders[0], ['redeem-1', 'sub2api_result'])
+  store.close()
+})
+
+test('split payment credit recharge pays 1 CNY and credits value 10', async () => {
+  const calls = []
+  const adminClient = {
+    async createAndRedeemBalance(input) {
+      calls.push(input)
+      return {
+        redeem_code: { id: 'redeem-split', code: `ticket_recharge_${input.orderId}` },
+        balance: { user_id: input.userId, value: input.amount },
+      }
+    },
+  }
+  const { store, handler } = buildRechargeAdminHarness({ adminClient })
+
+  const createdPlan = await invoke(handler, {
+    method: 'POST',
+    url: '/api/admin/recharge/plans?token=admin-token',
+    body: JSON.stringify({
+      title: 'split payment credit plan',
+      payment_amount: 1,
+      payment_currency: 'CNY',
+      credit_amount: 10,
+      credit_currency: 'USD',
+      instructions: 'pay CNY, credit USD balance value',
+      enabled: true,
+      sort_order: 1,
+      qr_image: imagePayload(),
+    }),
+  })
+  assert.equal(createdPlan.statusCode, 201)
+  const plan = jsonResponse(createdPlan).plan
+  assert.equal(plan.amount, 1)
+  assert.equal(plan.currency, 'CNY')
+  assert.equal(plan.payment_amount, 1)
+  assert.equal(plan.payment_currency, 'CNY')
+  assert.equal(plan.credit_amount, 10)
+  assert.equal(plan.credit_currency, 'USD')
+
+  const publicPlans = await invoke(handler, { url: '/api/recharge/plans?token=user-token' })
+  assert.equal(publicPlans.statusCode, 200)
+  assert.deepEqual(jsonResponse(publicPlans).plans.map((publicPlan) => ({
+    id: publicPlan.id,
+    payment_amount: publicPlan.payment_amount,
+    payment_currency: publicPlan.payment_currency,
+    credit_amount: publicPlan.credit_amount,
+    credit_currency: publicPlan.credit_currency,
+    amount: publicPlan.amount,
+    currency: publicPlan.currency,
+    title: publicPlan.title,
+    instructions: publicPlan.instructions,
+    qr_url: publicPlan.qr_url,
+  })), [{
+    id: plan.id,
+    payment_amount: 1,
+    payment_currency: 'CNY',
+    credit_amount: 10,
+    credit_currency: 'USD',
+    amount: 1,
+    currency: 'CNY',
+    title: 'split payment credit plan',
+    instructions: 'pay CNY, credit USD balance value',
+    qr_url: `/api/recharge/plans/${plan.id}/qr`,
+  }])
+  assert.equal(Object.hasOwn(jsonResponse(publicPlans).plans[0], 'qr_image'), false)
+  assert.equal(Object.hasOwn(jsonResponse(publicPlans).plans[0], 'created_by_id'), false)
+  assert.equal(JSON.stringify(jsonResponse(publicPlans)).includes(validPngBase64), false)
+
+  const createdOrder = await invoke(handler, {
+    method: 'POST',
+    url: '/api/recharge/orders?token=user-token',
+    body: JSON.stringify({ plan_id: plan.id }),
+  })
+  assert.equal(createdOrder.statusCode, 201)
+  const order = jsonResponse(createdOrder).order
+  assert.equal(order.amount, 1)
+  assert.equal(order.currency, 'CNY')
+  assert.equal(order.payment_amount, 1)
+  assert.equal(order.payment_currency, 'CNY')
+  assert.equal(order.credit_amount, 10)
+  assert.equal(order.credit_currency, 'USD')
+
+  const submitted = await invoke(handler, {
+    method: 'POST',
+    url: `/api/recharge/orders/${order.id}/proof?token=user-token`,
+    body: JSON.stringify({
+      payment_reference: 'pay-split-credit-001',
+      proof_image: imagePayload(),
+    }),
+  })
+  assert.equal(submitted.statusCode, 200)
+
+  const approved = await invoke(handler, {
+    method: 'POST',
+    url: `/api/admin/recharge/orders/${order.id}/approve?token=admin-token`,
+    body: JSON.stringify({ note: '到账 1 CNY，发放 10' }),
+  })
+  assert.equal(approved.statusCode, 200)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].amount, 10)
+  assert.equal(Object.hasOwn(calls[0], 'currency'), false)
+  assert.equal(jsonResponse(approved).order.sub2api_result.balance.value, 10)
+  store.close()
+})
+
+test('split payment credit recharge accepts legacy only and rejects mixed or invalid money', async () => {
+  const { store, handler } = buildRechargeAdminHarness()
+
+  const legacy = await invoke(handler, {
+    method: 'POST',
+    url: '/api/admin/recharge/plans?token=admin-token',
+    body: JSON.stringify({
+      title: 'split payment credit legacy plan',
+      amount: 8,
+      currency: 'CNY',
+      enabled: true,
+      sort_order: 8,
+      qr_image: imagePayload(),
+    }),
+  })
+  assert.equal(legacy.statusCode, 201)
+  assert.equal(jsonResponse(legacy).plan.payment_amount, 8)
+  assert.equal(jsonResponse(legacy).plan.credit_amount, 8)
+
+  const mixed = await invoke(handler, {
+    method: 'POST',
+    url: '/api/admin/recharge/plans?token=admin-token',
+    body: JSON.stringify({
+      title: 'split payment credit mixed plan',
+      amount: 1,
+      currency: 'CNY',
+      payment_amount: 1,
+      payment_currency: 'CNY',
+      credit_amount: 10,
+      credit_currency: 'USD',
+      enabled: true,
+      sort_order: 1,
+      qr_image: imagePayload(),
+    }),
+  })
+  assert.equal(mixed.statusCode, 400)
+  assert.match(jsonResponse(mixed).error, /不能同时提交旧版金额字段和拆分金额字段/)
+
+  const partial = await invoke(handler, {
+    method: 'POST',
+    url: '/api/admin/recharge/plans?token=admin-token',
+    body: JSON.stringify({
+      title: 'split payment credit partial plan',
+      payment_amount: 1,
+      payment_currency: 'CNY',
+      credit_amount: 10,
+      enabled: true,
+      sort_order: 1,
+      qr_image: imagePayload(),
+    }),
+  })
+  assert.equal(partial.statusCode, 400)
+  assert.match(jsonResponse(partial).error, /拆分金额字段必须同时提交/)
+
+  for (const [name, payload, message] of [
+    ['negative payment amount', { payment_amount: -1, payment_currency: 'CNY', credit_amount: 10, credit_currency: 'USD' }, /付款金额必须大于 0/],
+    ['non-numeric payment amount', { payment_amount: 'NaN', payment_currency: 'CNY', credit_amount: 10, credit_currency: 'USD' }, /付款金额必须大于 0/],
+    ['negative credit amount', { payment_amount: 1, payment_currency: 'CNY', credit_amount: -10, credit_currency: 'USD' }, /发放金额必须大于 0/],
+    ['non-numeric credit amount', { payment_amount: 1, payment_currency: 'CNY', credit_amount: 'NaN', credit_currency: 'USD' }, /发放金额必须大于 0/],
+  ]) {
+    const invalidMoney = await invoke(handler, {
+      method: 'POST',
+      url: '/api/admin/recharge/plans?token=admin-token',
+      body: JSON.stringify({
+        title: `split payment credit invalid ${name}`,
+        ...payload,
+        enabled: true,
+        sort_order: 1,
+        qr_image: imagePayload(),
+      }),
+    })
+    assert.equal(invalidMoney.statusCode, 400, name)
+    assert.match(jsonResponse(invalidMoney).error, message, name)
+  }
   store.close()
 })
 
