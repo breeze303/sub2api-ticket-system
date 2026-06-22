@@ -88,6 +88,18 @@ function parseArgs(argv) {
   return out
 }
 
+function publicBasePathFor(path) {
+  return path === '/ticket-system' || path.startsWith('/ticket-system/') ? '/ticket-system' : ''
+}
+
+function assertNoRootEscapes(args, requests) {
+  const publicBasePath = publicBasePathFor(args.basePath)
+  if (!publicBasePath) return
+  const bareRootPattern = /^\/(?:styles\.css|shared\.js|tickets\.js|payments\.js|revenue\.js|app\.js|api(?:\/|$))/
+  const escaped = requests.find((path) => bareRootPattern.test(path))
+  if (escaped) throw new Error(`Browser request escaped ${publicBasePath} prefix: ${escaped}`)
+}
+
 function parseJson(text, fallback = {}) {
   try {
     return JSON.parse(text)
@@ -138,7 +150,7 @@ function buildAdminClient(calls) {
   }
 }
 
-async function startServer() {
+async function startServer(args) {
   const root = tempDir()
   const dbFile = join(root, 'tickets.sqlite')
   const store = new TicketStore(dbFile)
@@ -174,6 +186,7 @@ async function startServer() {
       qrImageMaxBytes: 2 * 1024 * 1024,
     },
     sub2apiAdminClient: buildAdminClient(calls),
+    publicBasePath: publicBasePathFor(args.basePath),
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   return { root, dbFile, server, port: server.address().port, store, plan: plan.plan, rejectOrder, retryOrder, approveOrder, calls }
@@ -398,6 +411,55 @@ async function navigate(page, url, viewport) {
   await waitFor(page, 'document.body.innerText.includes("支付/充值系统")')
 }
 
+async function startRequestTracking(page, label) {
+  await evaluate(page, `(() => {
+    const key = ${JSON.stringify(label)}
+    window.__qaRequestLog = window.__qaRequestLog || {}
+    window.__qaRequestLog[key] = []
+    const record = (url) => {
+      const activeKey = window.__qaActiveRequestLogKey
+      if (!activeKey) return
+      const parsed = new URL(String(url), window.location.origin)
+      window.__qaRequestLog[activeKey]?.push(parsed.pathname + parsed.search)
+    }
+    if (!window.__qaRequestTrackingInstalled) {
+      const originalFetch = window.fetch.bind(window)
+      window.fetch = (...args) => {
+        record(typeof args[0] === 'string' ? args[0] : args[0]?.url || '')
+        return originalFetch(...args)
+      }
+      const OriginalEventSource = window.EventSource
+      window.EventSource = function EventSourceWithQaLog(url, options) {
+        record(url)
+        return new OriginalEventSource(url, options)
+      }
+      window.EventSource.prototype = OriginalEventSource.prototype
+      window.__qaRequestTrackingInstalled = true
+    }
+    window.__qaActiveRequestLogKey = key
+    for (const resource of performance.getEntriesByType('resource')) record(resource.name)
+    return true
+  })()`)
+}
+
+async function stopRequestTracking(page, args) {
+  const requests = await evaluate(page, `(() => {
+    for (const resource of performance.getEntriesByType('resource')) {
+      const activeKey = window.__qaActiveRequestLogKey
+      if (!activeKey) continue
+      const parsed = new URL(resource.name, window.location.origin)
+      const value = parsed.pathname + parsed.search
+      const log = window.__qaRequestLog?.[activeKey]
+      if (log && !log.includes(value)) log.push(value)
+    }
+    const key = window.__qaActiveRequestLogKey
+    window.__qaActiveRequestLogKey = ''
+    return key ? window.__qaRequestLog?.[key] || [] : []
+  })()`)
+  assertNoRootEscapes(args, requests)
+  return requests
+}
+
 async function assertNoTicketUi(page) {
   const clean = await evaluate(page, `(() => {
     const pattern = new RegExp(${JSON.stringify(paymentWords)})
@@ -409,7 +471,8 @@ async function assertNoTicketUi(page) {
 async function assertRevenueLinkPreservesToken(page) {
   const link = await evaluate(page, 'document.querySelector("#revenueStatsLink")?.href || ""')
   const parsed = new URL(link)
-  if (parsed.pathname !== '/revenue') throw new Error(`Revenue link used unexpected path: ${link}`)
+  const expectedPath = `${publicBasePathFor(parsed.pathname)}/revenue`
+  if (parsed.pathname !== expectedPath) throw new Error(`Revenue link used unexpected path: ${link}`)
   for (const [key, value] of [['token', 'user-token'], ['theme', 'light'], ['lang', 'zh'], ['ui_mode', 'embedded']]) {
     if (parsed.searchParams.get(key) !== value) throw new Error(`Revenue link did not preserve ${key}: ${link}`)
   }
@@ -465,6 +528,7 @@ async function assertMobileFits(page) {
 async function runUserFlow(page, port, screenshotPath, args) {
   const url = `http://127.0.0.1:${port}${args.basePath}?token=user-token&theme=light&lang=zh&ui_mode=embedded`
   await navigate(page, url, { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })
+  await startRequestTracking(page, 'payment-user')
   await waitFor(page, 'document.body.innerText.includes("支付 1 CNY") && document.body.innerText.includes("到账 10 USD")')
   await assertNoTicketUi(page)
   await assertRevenueLinkPreservesToken(page)
@@ -489,6 +553,7 @@ async function runUserFlow(page, port, screenshotPath, args) {
   if (args.injectTicketEvent) await injectTicketEventNoop(page, port)
   await assertNoTicketUi(page)
   await screenshot(page, screenshotPath)
+  await stopRequestTracking(page, args)
   return { url, submittedOrder }
 }
 
@@ -515,6 +580,7 @@ async function runAdminFlow(page, port, screenshotPath, args) {
   const url = `http://127.0.0.1:${port}${args.basePath}?token=admin-token&theme=dark&lang=zh&ui_mode=embedded`
   const approveReference = args.approveReference || (args.role === 'admin' ? 'QA-APPROVE-REF-001' : 'QA-PAY-REF-NEW')
   await navigate(page, url, { width: 1280, height: 940, deviceScaleFactor: 1, mobile: false })
+  await startRequestTracking(page, 'payment-admin')
   await waitFor(page, 'document.body.innerText.includes("充值管理") && document.body.innerText.includes("订单管理")')
   await assertNoTicketUi(page)
   await createPlanThroughUi(page)
@@ -555,6 +621,7 @@ async function runAdminFlow(page, port, screenshotPath, args) {
   if (secretLeak) throw new Error('Admin UI exposed secret-like text')
   await assertNoTicketUi(page)
   await screenshot(page, screenshotPath)
+  await stopRequestTracking(page, args)
   return { url }
 }
 
@@ -576,7 +643,7 @@ async function main() {
     admin: join(evidenceDir, 'task-4-payments-admin.png'),
     mobile: join(evidenceDir, 'task-4-payments-mobile-390x844.png'),
   }
-  const { root, dbFile, server, port, store, plan, rejectOrder, retryOrder, approveOrder, calls } = await startServer()
+  const { root, dbFile, server, port, store, plan, rejectOrder, retryOrder, approveOrder, calls } = await startServer(args)
   let browser
   let page
   try {

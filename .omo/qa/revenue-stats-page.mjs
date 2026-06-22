@@ -11,6 +11,7 @@ Browser QA scaffold for the revenue statistics page.
 
 Options:
   --role admin|user              Session role to simulate. Default: admin
+  --base-path PATH               Revenue page path. Default: /revenue
   --viewport WIDTHxHEIGHT        Browser viewport. Default: 1280x900
   --screenshot PATH              Save a PNG screenshot to PATH
   --check-existing-routes        Also verify /tickets and /payments stay isolated
@@ -43,10 +44,11 @@ const fixtureStats = {
   fixture_notes: { excluded_outside_range: { currency: 'CNY', payment_amount: '999.99', credited_at: '2026-05-01T00:00:00.000Z' }, pipeline_only_statuses: ['submitted', 'rejected', 'credit_failed'] },
 }
 const fixtureRevenueClient = `
-const session = await fetch('/api/session').then((res) => res.json())
-if (session.user?.role !== 'admin') document.querySelector('#revenueAccessDenied')?.classList.remove('hidden')
-else {
-  const stats = await fetch('/api/admin/revenue/stats?preset=30d').then((res) => res.json())
+	const apiPath = (path) => (location.pathname === '/ticket-system' || location.pathname.startsWith('/ticket-system/')) ? '/ticket-system' + path : path
+	const session = await fetch(apiPath('/api/session')).then((res) => res.json())
+	if (session.user?.role !== 'admin') document.querySelector('#revenueAccessDenied')?.classList.remove('hidden')
+	else {
+	  const stats = await fetch(apiPath('/api/admin/revenue/stats?preset=30d')).then((res) => res.json())
   document.querySelector('#revenueCurrencyTabs').insertAdjacentHTML('beforeend', stats.currencies.map((item) => '<p>' + item.currency + ' ' + item.credited_amount + '</p>').join(''))
   document.querySelector('#revenuePipeline').insertAdjacentHTML('beforeend', stats.pipeline_snapshot.map((item) => '<p>' + item.status + '</p>').join(''))
   document.querySelector('#revenueTrend').insertAdjacentHTML('beforeend', stats.daily_series.map((item) => '<p>' + item.date + ' ' + item.credited_amount + '</p>').join(''))
@@ -70,19 +72,40 @@ function parseViewport(value) {
   return viewport
 }
 function parseArgs(argv) {
-  const args = { role: 'admin', viewport: parseViewport('1280x900'), screenshot: '', checkExistingRoutes: false, help: false }
+  const args = { role: 'admin', basePath: '/revenue', viewport: parseViewport('1280x900'), screenshot: '', checkExistingRoutes: false, help: false }
   for (let index = 0; index < argv.length; index += 1) {
     const current = argv[index]
     if (current === '--help') args.help = true
     else if (current === '--check-existing-routes') args.checkExistingRoutes = true
     else if (current === '--role') args.role = argv[++index] || ''
+    else if (current === '--base-path') args.basePath = argv[++index] || args.basePath
     else if (current === '--viewport') args.viewport = parseViewport(argv[++index] || '')
     else if (current === '--screenshot') args.screenshot = argv[++index] || ''
     else fail(`Unknown argument: ${current}`)
   }
   if (!['admin', 'user'].includes(args.role)) fail(`Invalid --role ${args.role}; expected admin or user`)
+  if (!args.basePath.startsWith('/')) fail(`Invalid --base-path ${args.basePath}; expected a leading slash`)
   if (args.screenshot && !existsSync(dirname(resolve(args.screenshot)))) fail(`Screenshot directory does not exist: ${dirname(resolve(args.screenshot))}`)
   return args
+}
+
+function publicBasePathFor(path) {
+  return path === '/ticket-system' || path.startsWith('/ticket-system/') ? '/ticket-system' : ''
+}
+
+function stripPublicBasePath(path, publicBasePath) {
+  if (!publicBasePath) return path
+  if (path === publicBasePath) return '/'
+  if (path.startsWith(`${publicBasePath}/`)) return path.slice(publicBasePath.length)
+  return path
+}
+
+function assertNoRootEscapes(args, seenRequests) {
+  const publicBasePath = publicBasePathFor(args.basePath)
+  if (!publicBasePath) return
+  const bareRootPattern = /^\/(?:styles\.css|shared\.js|tickets\.js|payments\.js|revenue\.js|app\.js|api(?:\/|$))/
+  const escaped = seenRequests.find((path) => bareRootPattern.test(path))
+  if (escaped) fail(`Browser request escaped ${publicBasePath} prefix: ${escaped}`)
 }
 function send(res, status, type, body) {
   res.writeHead(status, { 'Content-Type': type })
@@ -101,12 +124,13 @@ async function startFixtureServer(args) {
   const server = createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1')
     seenRequests.push(url.pathname + url.search)
-    if (url.pathname === '/api/session') send(res, 200, 'application/json', JSON.stringify({ authenticated: true, user: { id: args.role === 'admin' ? 900 : 101, username: `${args.role}-qa`, role: args.role } }))
-    else if (url.pathname === '/api/admin/revenue/stats') send(res, args.role === 'admin' ? 200 : 403, 'application/json', JSON.stringify(args.role === 'admin' ? fixtureStats : { message: '暂无收入权限' }))
-    else if (url.pathname === '/' || url.pathname === '/revenue' || url.pathname === '/revenue.html') servePublic(res, publicDir, '/revenue.html')
-    else if (url.pathname === '/tickets' || url.pathname === '/tickets.html') servePublic(res, publicDir, '/tickets.html')
-    else if (url.pathname === '/payments' || url.pathname === '/payments.html') servePublic(res, publicDir, '/payments.html')
-    else if (staticFiles.has(url.pathname)) servePublic(res, publicDir, url.pathname)
+    const routePath = stripPublicBasePath(url.pathname, publicBasePathFor(args.basePath))
+    if (routePath === '/api/session') send(res, 200, 'application/json', JSON.stringify({ authenticated: true, user: { id: args.role === 'admin' ? 900 : 101, username: `${args.role}-qa`, role: args.role } }))
+    else if (routePath === '/api/admin/revenue/stats') send(res, args.role === 'admin' ? 200 : 403, 'application/json', JSON.stringify(args.role === 'admin' ? fixtureStats : { message: '暂无收入权限' }))
+    else if (routePath === '/' || routePath === '/revenue' || routePath === '/revenue.html') servePublic(res, publicDir, '/revenue.html')
+    else if (routePath === '/tickets' || routePath === '/tickets.html') servePublic(res, publicDir, '/tickets.html')
+    else if (routePath === '/payments' || routePath === '/payments.html') servePublic(res, publicDir, '/payments.html')
+    else if (staticFiles.has(routePath)) servePublic(res, publicDir, routePath)
     else send(res, 404, 'application/json', JSON.stringify({ message: `No fixture route for ${url.pathname}` }))
   })
   await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen))
@@ -169,8 +193,9 @@ async function waitFor(page, expression, timeoutMs = 8000) {
 }
 async function assertBrowserState(page, args, seenRequests) {
   await waitFor(page, args.role === 'admin' ? `document.body.innerText.includes('1 CNY') && document.body.innerText.includes('19.99 USD')` : `document.body.innerText.includes('暂无收入权限') || document.body.innerText.includes('没有查看收入统计')`)
-  if (args.role === 'user' && seenRequests.some((path) => path.startsWith('/api/admin/revenue/stats'))) fail('Non-admin user path fetched /api/admin/revenue/stats')
-  const checks = await evaluate(page, `(() => { const text = document.body.innerText; const size = { viewport: Math.max(document.documentElement.clientWidth, window.innerWidth || 0), scrollWidth: Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth || 0) }; const paymentLink = document.querySelector('#paymentDeskLink')?.href || ''; const paymentUrl = new URL(paymentLink); return { cny: text.includes('1 CNY'), usd: text.includes('19.99 USD'), splitFixture: text.includes('支付 1 CNY 到账 10 USD'), paymentLink: paymentUrl.pathname === '/payments' && paymentUrl.searchParams.get('token') === 'admin-token' && paymentUrl.searchParams.get('theme') === 'light' && paymentUrl.searchParams.get('lang') === 'zh' && paymentUrl.searchParams.get('ui_mode') === 'embedded', outsideRangeExcluded: !text.includes('999.99'), pipeline: ['submitted', 'rejected', 'credit_failed'].every((status) => text.includes(status)) || ['待审核', '已拒绝', '发放失败'].every((status) => text.includes(status)), maskedUsers: text.includes('user_0101') && text.includes('user_0202'), leak: /admin@example\\.com|user@example\\.com|payment_reference|redeem_code|proof_image|admin_note|reject_reason|sub2api_|idempotency_key|x-api-key|qa-admin-key/.test(text), overflow: size.scrollWidth > size.viewport } })()`)
+  if (args.role === 'user' && seenRequests.some((path) => stripPublicBasePath(path.split('?')[0], publicBasePathFor(args.basePath)) === '/api/admin/revenue/stats')) fail('Non-admin user path fetched /api/admin/revenue/stats')
+  const expectedPaymentPath = `${publicBasePathFor(args.basePath)}/payments`
+  const checks = await evaluate(page, `(() => { const text = document.body.innerText; const size = { viewport: Math.max(document.documentElement.clientWidth, window.innerWidth || 0), scrollWidth: Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth || 0) }; const paymentLink = document.querySelector('#paymentDeskLink')?.href || ''; const paymentUrl = new URL(paymentLink); return { cny: text.includes('1 CNY'), usd: text.includes('19.99 USD'), splitFixture: text.includes('支付 1 CNY 到账 10 USD'), paymentLink: paymentUrl.pathname === ${JSON.stringify(expectedPaymentPath)} && paymentUrl.searchParams.get('token') === 'admin-token' && paymentUrl.searchParams.get('theme') === 'light' && paymentUrl.searchParams.get('lang') === 'zh' && paymentUrl.searchParams.get('ui_mode') === 'embedded', outsideRangeExcluded: !text.includes('999.99'), pipeline: ['submitted', 'rejected', 'credit_failed'].every((status) => text.includes(status)) || ['待审核', '已拒绝', '发放失败'].every((status) => text.includes(status)), maskedUsers: text.includes('user_0101') && text.includes('user_0202'), leak: /admin@example\\.com|user@example\\.com|payment_reference|redeem_code|proof_image|admin_note|reject_reason|sub2api_|idempotency_key|x-api-key|qa-admin-key/.test(text), overflow: size.scrollWidth > size.viewport } })()`)
   const paymentChecks = await evaluate(page, `(() => { const text = document.body.innerText; const paymentSections = [document.querySelector('#revenueCurrencyTabs'), document.querySelector('#revenueTrend'), document.querySelector('#revenueTopPlans'), document.querySelector('#revenueTopUsers')].map((el) => el?.innerText || '').join(' '); const pipelineText = document.querySelector('#revenuePipeline')?.innerText || ''; return { copy: text.includes('付款收入') && text.includes('用户付款收入') && text.includes('笔用户付款'), values: paymentSections.includes('1 CNY') && paymentSections.includes('19.99 USD') && !paymentSections.includes('109.99 USD') && !text.includes('已到账收入'), pipelineValues: pipelineText.includes('88.88 CNY') && pipelineText.includes('9.99 USD') && pipelineText.includes('66.66 CNY') && !pipelineText.includes('188.88 CNY') && !pipelineText.includes('166.66 CNY') } })()`)
   if (args.role === 'admin') {
     const paymentFailures = ['copy', 'values', 'pipelineValues'].filter((key) => paymentChecks[key] !== true)
@@ -180,6 +205,7 @@ async function assertBrowserState(page, args, seenRequests) {
   }
   if (checks.leak) fail('Revenue page exposed raw email or internal fields')
   if (checks.overflow) fail('Horizontal overflow detected: scrollWidth > viewport')
+  assertNoRootEscapes(args, seenRequests)
 }
 async function assertExistingRoutes(port) {
   for (const route of [{ path: '/tickets', required: 'ticketBoard' }, { path: '/payments', required: 'adminRechargeTools' }]) {
@@ -189,7 +215,7 @@ async function assertExistingRoutes(port) {
   }
 }
 async function runBrowserScenario(args, port, page, seenRequests) {
-  const url = `http://127.0.0.1:${port}/revenue?token=${args.role}-token&theme=light&lang=zh&ui_mode=embedded`
+  const url = `http://127.0.0.1:${port}${args.basePath}?token=${args.role}-token&theme=light&lang=zh&ui_mode=embedded`
   await page.send('Page.enable'); await page.send('Runtime.enable'); await page.send('DOM.enable')
   await page.send('Emulation.setDeviceMetricsOverride', { ...args.viewport, deviceScaleFactor: 1, mobile: args.viewport.width < 768 })
   await page.send('Page.navigate', { url })
@@ -207,7 +233,8 @@ async function main() {
     if (args.checkExistingRoutes) await assertExistingRoutes(fixtureServer.port)
     browser = await openFirefoxWebDriver(); page = createFirefoxPage(browser)
     await runBrowserScenario(args, fixtureServer.port, page, fixtureServer.seenRequests)
-    console.log(JSON.stringify({ ok: true, role: args.role, viewport: `${args.viewport.width}x${args.viewport.height}`, screenshot: args.screenshot, admin_stats_fetches: fixtureServer.seenRequests.filter((path) => path.startsWith('/api/admin/revenue/stats')).length, fixture_totals: totals, privacy: 'masked users only; no raw email/internal fields', overflow: 'scrollWidth <= viewport', browser: 'firefox-geckodriver' }, null, 2))
+    const statsPath = `${publicBasePathFor(args.basePath)}/api/admin/revenue/stats`
+    console.log(JSON.stringify({ ok: true, role: args.role, base_path: args.basePath, viewport: `${args.viewport.width}x${args.viewport.height}`, screenshot: args.screenshot, admin_stats_fetches: fixtureServer.seenRequests.filter((path) => path.startsWith(statsPath)).length, fixture_totals: totals, privacy: 'masked users only; no raw email/internal fields', overflow: 'scrollWidth <= viewport', browser: 'firefox-geckodriver' }, null, 2))
   } finally {
     await page?.close?.()
     await new Promise((resolveClose) => fixtureServer.server.close(resolveClose))

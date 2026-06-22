@@ -29,6 +29,18 @@ function parseArgs(argv) {
   return out
 }
 
+function publicBasePathFor(path) {
+  return path === '/ticket-system' || path.startsWith('/ticket-system/') ? '/ticket-system' : ''
+}
+
+function assertNoRootEscapes(args, requests) {
+  const publicBasePath = publicBasePathFor(args.basePath)
+  if (!publicBasePath) return
+  const bareRootPattern = /^\/(?:styles\.css|shared\.js|tickets\.js|payments\.js|revenue\.js|app\.js|api(?:\/|$))/
+  const escaped = requests.find((path) => bareRootPattern.test(path))
+  if (escaped) throw new Error(`Browser request escaped ${publicBasePath} prefix: ${escaped}`)
+}
+
 function tempDir() {
   return mkdtempSync(join(tmpdir(), 'sub2api-ticket-page-qa-'))
 }
@@ -118,6 +130,7 @@ async function startServer(args) {
     fetchImpl: buildFetch(),
     rechargeConfig: { enabled: false },
     sub2apiAdminClient: null,
+    publicBasePath: publicBasePathFor(args.basePath),
   })
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -384,6 +397,55 @@ async function navigate(page, url, viewport) {
   await waitFor(page, 'document.body.innerText.includes("工单系统")')
 }
 
+async function startRequestTracking(page, label) {
+  await evaluate(page, `(() => {
+    const key = ${JSON.stringify(label)}
+    window.__qaRequestLog = window.__qaRequestLog || {}
+    window.__qaRequestLog[key] = []
+    const record = (url) => {
+      const activeKey = window.__qaActiveRequestLogKey
+      if (!activeKey) return
+      const parsed = new URL(String(url), window.location.origin)
+      window.__qaRequestLog[activeKey]?.push(parsed.pathname + parsed.search)
+    }
+    if (!window.__qaRequestTrackingInstalled) {
+      const originalFetch = window.fetch.bind(window)
+      window.fetch = (...args) => {
+        record(typeof args[0] === 'string' ? args[0] : args[0]?.url || '')
+        return originalFetch(...args)
+      }
+      const OriginalEventSource = window.EventSource
+      window.EventSource = function EventSourceWithQaLog(url, options) {
+        record(url)
+        return new OriginalEventSource(url, options)
+      }
+      window.EventSource.prototype = OriginalEventSource.prototype
+      window.__qaRequestTrackingInstalled = true
+    }
+    window.__qaActiveRequestLogKey = key
+    for (const resource of performance.getEntriesByType('resource')) record(resource.name)
+    return true
+  })()`)
+}
+
+async function stopRequestTracking(page, args) {
+  const requests = await evaluate(page, `(() => {
+    for (const resource of performance.getEntriesByType('resource')) {
+      const activeKey = window.__qaActiveRequestLogKey
+      if (!activeKey) continue
+      const parsed = new URL(resource.name, window.location.origin)
+      const value = parsed.pathname + parsed.search
+      const log = window.__qaRequestLog?.[activeKey]
+      if (log && !log.includes(value)) log.push(value)
+    }
+    const key = window.__qaActiveRequestLogKey
+    window.__qaActiveRequestLogKey = ''
+    return key ? window.__qaRequestLog?.[key] || [] : []
+  })()`)
+  assertNoRootEscapes(args, requests)
+  return requests
+}
+
 async function assertNoPaymentUi(page) {
   const clean = await evaluate(page, `
     !/账户充值|充值历史|二维码方案|充值审核|提交凭证/.test(document.body.innerText) &&
@@ -397,6 +459,7 @@ async function runUserScenario(page, port, args, seeded) {
   await navigate(page, url, args.mobile
     ? { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }
     : { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })
+  await startRequestTracking(page, 'ticket-user')
   await waitFor(page, 'document.body.innerText.includes("我的工单")')
   await assertNoPaymentUi(page)
 
@@ -446,12 +509,14 @@ async function runUserScenario(page, port, args, seeded) {
     if (!fitsViewport) throw new Error('Mobile ticket layout has horizontal overflow')
   }
   if (args.screenshot) await screenshot(page, args.screenshot)
+  await stopRequestTracking(page, args)
   return { url }
 }
 
 async function runAdminScenario(page, port, args, seeded) {
   const url = `http://127.0.0.1:${port}${args.basePath}?token=admin-token&theme=dark&lang=zh&ui_mode=embedded`
   await navigate(page, url, { width: 1280, height: 920, deviceScaleFactor: 1, mobile: false })
+  await startRequestTracking(page, 'ticket-admin')
   await waitFor(page, 'document.body.innerText.includes("工单队列")')
   await assertNoPaymentUi(page)
   await click(page, '#adminToolsToggle')
@@ -482,6 +547,7 @@ async function runAdminScenario(page, port, args, seeded) {
   if (args.injectRechargeEvent) await injectRechargeEventNoop(page, port, seeded.rechargePlan.id)
   await assertNoPaymentUi(page)
   if (args.screenshot) await screenshot(page, args.screenshot)
+  await stopRequestTracking(page, args)
   return { url }
 }
 
