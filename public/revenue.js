@@ -4,6 +4,7 @@ import {
   formatDate,
   formatMoney,
   loadSession,
+  pageUrl,
   renderThemeToggle,
   request,
   showToast,
@@ -70,11 +71,11 @@ function toast(message) {
 }
 
 function paymentDeskUrl(search = window.location.search) {
-  const url = new URL('/payments', window.location.origin)
+  const forwardedSearch = new URLSearchParams()
   for (const [key, value] of new URLSearchParams(search).entries()) {
-    if (paymentForwardedParams.has(key)) url.searchParams.set(key, value)
+    if (paymentForwardedParams.has(key)) forwardedSearch.set(key, value)
   }
-  return `${url.pathname}${url.search}`
+  return pageUrl('/payments', { search: forwardedSearch })
 }
 
 function readFilters(params = new URLSearchParams(window.location.search)) {

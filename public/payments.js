@@ -11,6 +11,7 @@ import {
   readFileAsDataUrl,
   renderThemeToggle,
   request,
+  pageUrl,
   showToast,
   toggleTheme,
 } from './shared.js'
@@ -141,11 +142,11 @@ function planQrUrl(planId) {
 }
 
 function revenueUrl(search = window.location.search) {
-  const url = new URL('/revenue', window.location.origin)
+  const forwardedSearch = new URLSearchParams()
   for (const [key, value] of new URLSearchParams(search).entries()) {
-    if (revenueForwardedParams.has(key)) url.searchParams.set(key, value)
+    if (revenueForwardedParams.has(key)) forwardedSearch.set(key, value)
   }
-  return `${url.pathname}${url.search}`
+  return pageUrl('/revenue', { search: forwardedSearch })
 }
 
 function badgeClass(status) {

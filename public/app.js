@@ -1,5 +1,8 @@
-const destination = new URL('/tickets', window.location.origin)
-destination.search = window.location.search
-destination.hash = window.location.hash
+const destination = new URL(window.location.href)
+if (destination.pathname.startsWith('/ticket-system')) {
+  destination.pathname = '/ticket-system/tickets'
+} else {
+  destination.pathname = '/tickets'
+}
 
 window.location.replace(destination.toString())
