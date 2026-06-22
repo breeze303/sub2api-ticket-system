@@ -165,6 +165,18 @@ function buildHarness() {
   return { store, handler }
 }
 
+function buildHarnessWithBasePath(publicBasePath) {
+  const store = new TicketStore(tempPath('tickets.sqlite'))
+  const handler = createHandler({
+    store,
+    publicDir: join(process.cwd(), 'public'),
+    sub2apiBaseUrl: 'http://sub2api.local',
+    fetchImpl: buildFetch(),
+    publicBasePath,
+  })
+  return { store, handler }
+}
+
 function buildHarnessWithFetch(fetchImpl, options = {}) {
   const store = new TicketStore(tempPath('tickets.sqlite'))
   const handler = createHandler({
@@ -566,6 +578,74 @@ test('static revenue routes resolve revenue shell separately from tickets and pa
   assertPaymentShell(payments.body)
   assert.notEqual(revenue.body, tickets.body)
   assert.notEqual(revenue.body, payments.body)
+  store.close()
+})
+
+test('base path static routes strip prefix on segment boundaries', async () => {
+  const { store, handler } = buildHarnessWithBasePath('/ticket-system')
+  const tickets = await invokeStatic(handler, { url: '/ticket-system/tickets' })
+  const payments = await invokeStatic(handler, { url: '/ticket-system/payments' })
+  const revenue = await invokeStatic(handler, { url: '/ticket-system/revenue' })
+  const styles = await invokeStatic(handler, { url: '/ticket-system/styles.css' })
+  const boundary = await invokeStatic(handler, { url: '/ticket-systemish/payments' })
+
+  assert.equal(tickets.statusCode, 200)
+  assert.equal(payments.statusCode, 200)
+  assert.equal(revenue.statusCode, 200)
+  assert.equal(styles.statusCode, 200)
+  assert.equal(styles.headers['Content-Type'], 'text/css; charset=utf-8')
+  assertTicketShell(tickets.body)
+  assertPaymentShell(payments.body)
+  assertRevenueShell(revenue.body)
+  assert.match(styles.body, /--color-bg|body\s*\{/)
+  assert.equal(boundary.statusCode, 200)
+  assertTicketShell(boundary.body)
+  assert.notEqual(boundary.body, payments.body)
+  store.close()
+})
+
+test('base path api session preserves query while stripping prefix', async () => {
+  const { store, handler } = buildHarnessWithBasePath('/ticket-system')
+  const session = await invoke(handler, { url: '/ticket-system/api/session?token=bad-token' })
+
+  assert.equal(session.statusCode, 401)
+  assert.equal(session.headers['Content-Type'], 'application/json; charset=utf-8')
+  assert.deepEqual(jsonResponse(session), { error: 'sub2api token 无效或已过期' })
+  store.close()
+})
+
+test('base path normalization accepts leading slash and trailing slash variants', async () => {
+  const normalized = buildHarnessWithBasePath('/ticket-system/')
+  const relative = buildHarnessWithBasePath('ticket-system')
+  const normalizedPayments = await invokeStatic(normalized.handler, { url: '/ticket-system/payments' })
+  const relativeRevenue = await invokeStatic(relative.handler, { url: '/ticket-system/revenue' })
+
+  assert.equal(normalizedPayments.statusCode, 200)
+  assertPaymentShell(normalizedPayments.body)
+  assert.equal(relativeRevenue.statusCode, 200)
+  assertRevenueShell(relativeRevenue.body)
+  normalized.store.close()
+  relative.store.close()
+})
+
+test('base path rejects malformed values', () => {
+  for (const publicBasePath of ['/ticket-system?x', '/ticket-system#x', '/ticket-system//x']) {
+    assert.throws(
+      () => buildHarnessWithBasePath(publicBasePath),
+      /PUBLIC_BASE_PATH/,
+    )
+  }
+})
+
+test('base path empty option preserves root-mode static routes and session api', async () => {
+  const { store, handler } = buildHarnessWithBasePath('')
+  const payments = await invokeStatic(handler, { url: '/payments' })
+  const session = await invoke(handler, { url: '/api/session?token=bad-token' })
+
+  assert.equal(payments.statusCode, 200)
+  assertPaymentShell(payments.body)
+  assert.equal(session.statusCode, 401)
+  assert.deepEqual(jsonResponse(session), { error: 'sub2api token 无效或已过期' })
   store.close()
 })
 

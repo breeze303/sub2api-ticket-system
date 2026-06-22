@@ -35,6 +35,31 @@ function cleanBaseURL(value) {
   return String(value || '').replace(/\/+$/, '')
 }
 
+function normalizePublicBasePath(value) {
+  const raw = String(value || '').trim()
+  if (!raw) return ''
+  if (raw.includes('?') || raw.includes('#')) {
+    throw new Error('PUBLIC_BASE_PATH must not contain ? or #')
+  }
+  const withLeadingSlash = raw.startsWith('/') ? raw : `/${raw}`
+  const normalized = withLeadingSlash.replace(/\/+$/, '')
+  if (!normalized || normalized === '/') return ''
+  if (normalized.includes('//')) {
+    throw new Error('PUBLIC_BASE_PATH must not contain //')
+  }
+  return normalized
+}
+
+function stripPublicBasePath(reqUrl, publicBasePath) {
+  if (!publicBasePath) return reqUrl
+  if (reqUrl.pathname !== publicBasePath && !reqUrl.pathname.startsWith(`${publicBasePath}/`)) {
+    return reqUrl
+  }
+  const routedUrl = new URL(reqUrl)
+  routedUrl.pathname = reqUrl.pathname === publicBasePath ? '/' : reqUrl.pathname.slice(publicBasePath.length)
+  return routedUrl
+}
+
 function extractBearerToken(req, reqUrl) {
   const queryToken = reqUrl.searchParams.get('token')
   if (queryToken) return queryToken.trim()
@@ -1068,6 +1093,7 @@ function serveStatic(res, reqUrl, publicDir) {
 
 export function createHandler(options) {
   const sseSubscribers = new Set()
+  const publicBasePath = normalizePublicBasePath(options.publicBasePath)
   const context = {
     store: options.store,
     publicDir: options.publicDir,
@@ -1076,6 +1102,7 @@ export function createHandler(options) {
     sub2apiAdminClient: options.sub2apiAdminClient || null,
     fetchImpl: options.fetchImpl || fetch,
     revenueStatsNow: options.revenueStatsNow,
+    publicBasePath,
     sseSubscribers,
     secretValues: [
       options.rechargeConfig?.adminApiKey,
@@ -1097,12 +1124,13 @@ export function createHandler(options) {
 
   return async function handleRequest(req, res) {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
+    const routeUrl = stripPublicBasePath(reqUrl, context.publicBasePath)
     try {
-      if (reqUrl.pathname.startsWith('/api/')) {
-        await handleApi(req, res, reqUrl, context)
+      if (routeUrl.pathname.startsWith('/api/')) {
+        await handleApi(req, res, routeUrl, context)
         return
       }
-      serveStatic(res, reqUrl, context.publicDir)
+      serveStatic(res, routeUrl, context.publicDir)
     } catch (error) {
       const message = redactSecrets(error.message || '服务器错误', context.secretValues)
       sendJSON(res, statusFromError(error), { error: message })
