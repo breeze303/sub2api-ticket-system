@@ -604,6 +604,18 @@ test('base path static routes strip prefix on segment boundaries', async () => {
   store.close()
 })
 
+test('base path exact public prefix redirects to tickets and preserves query', async () => {
+  const { store, handler } = buildHarnessWithBasePath('/ticket-system')
+  const redirected = await invoke(handler, { url: '/ticket-system?token=user-token&theme=dark' })
+
+  assert.equal(redirected.statusCode, 302)
+  assert.equal(redirected.headers.Location, '/ticket-system/tickets?token=user-token&theme=dark')
+  assert.equal(redirected.headers['X-Frame-Options'], 'ALLOWALL')
+  assert.equal(redirected.headers['Content-Security-Policy'], 'frame-ancestors *')
+  assert.equal(redirected.body, '')
+  store.close()
+})
+
 test('base path api session preserves query while stripping prefix', async () => {
   const { store, handler } = buildHarnessWithBasePath('/ticket-system')
   const session = await invoke(handler, { url: '/ticket-system/api/session?token=bad-token' })
@@ -738,11 +750,14 @@ test('base path empty option preserves root-mode static routes and session api',
   const { store, handler } = buildHarnessWithBasePath('')
   const payments = await invokeStatic(handler, { url: '/payments' })
   const session = await invoke(handler, { url: '/api/session?token=bad-token' })
+  const root = await invokeStatic(handler, { url: '/' })
 
   assert.equal(payments.statusCode, 200)
   assertPaymentShell(payments.body)
   assert.equal(session.statusCode, 401)
   assert.deepEqual(jsonResponse(session), { error: 'sub2api token 无效或已过期' })
+  assert.equal(root.statusCode, 200)
+  assertTicketShell(root.body)
   store.close()
 })
 

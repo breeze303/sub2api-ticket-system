@@ -1091,6 +1091,16 @@ function serveStatic(res, reqUrl, publicDir) {
   createReadStream(filePath).pipe(res)
 }
 
+function redirectToPublicBaseTickets(res, reqUrl, publicBasePath) {
+  const location = `${publicBasePath}/tickets${reqUrl.search}`
+  res.writeHead(302, {
+    Location: location,
+    'X-Frame-Options': 'ALLOWALL',
+    'Content-Security-Policy': 'frame-ancestors *',
+  })
+  res.end()
+}
+
 export function createHandler(options) {
   const sseSubscribers = new Set()
   const publicBasePath = normalizePublicBasePath(options.publicBasePath)
@@ -1124,6 +1134,10 @@ export function createHandler(options) {
 
   return async function handleRequest(req, res) {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
+    if (context.publicBasePath && reqUrl.pathname === context.publicBasePath) {
+      redirectToPublicBaseTickets(res, reqUrl, context.publicBasePath)
+      return
+    }
     const routeUrl = stripPublicBasePath(reqUrl, context.publicBasePath)
     try {
       if (routeUrl.pathname.startsWith('/api/')) {
