@@ -228,18 +228,18 @@ function assertTicketShell(html) {
 }
 
 function assertTicketEntrypoint(html) {
-  assert.match(html, /<script src="\/tickets\.js" type="module"><\/script>/)
-  assert.doesNotMatch(html, /<script src="\/app\.js" type="module"><\/script>/)
+  assert.match(html, /<script src="\/?tickets\.js" type="module"><\/script>/)
+  assert.doesNotMatch(html, /<script src="\/?app\.js" type="module"><\/script>/)
 }
 
 function assertPaymentShell(html) {
   assert.match(html, /<title>支付\/充值系统<\/title>/)
-  assert.match(html, /<script src="\/payments\.js" type="module"><\/script>/)
+  assert.match(html, /<script src="\/?payments\.js" type="module"><\/script>/)
   assert.match(html, /id="rechargePanel"/)
   assert.match(html, /id="rechargeContent"/)
   assert.match(html, /支付\/充值系统/)
   assert.match(html, /充值管理/)
-  assert.doesNotMatch(html, /<script src="\/app\.js" type="module"><\/script>/)
+  assert.doesNotMatch(html, /<script src="\/?app\.js" type="module"><\/script>/)
   assert.doesNotMatch(html, /id="ticketBoard"/)
   assert.doesNotMatch(html, /id="ticketForm"/)
   assert.doesNotMatch(html, /id="ticketList"/)
@@ -248,13 +248,13 @@ function assertPaymentShell(html) {
 
 function assertRevenueShell(html) {
   assert.match(html, /<title>收入统计<\/title>/)
-  assert.match(html, /<script src="\/revenue\.js" type="module"><\/script>/)
+  assert.match(html, /<script src="\/?revenue\.js" type="module"><\/script>/)
   assert.match(html, /id="revenueContent"/)
   assert.match(html, /id="revenuePipeline"/)
   assert.match(html, /收入总览|收入管道|Top 用户/)
-  assert.doesNotMatch(html, /<script src="\/app\.js" type="module"><\/script>/)
-  assert.doesNotMatch(html, /<script src="\/tickets\.js" type="module"><\/script>/)
-  assert.doesNotMatch(html, /<script src="\/payments\.js" type="module"><\/script>/)
+  assert.doesNotMatch(html, /<script src="\/?app\.js" type="module"><\/script>/)
+  assert.doesNotMatch(html, /<script src="\/?tickets\.js" type="module"><\/script>/)
+  assert.doesNotMatch(html, /<script src="\/?payments\.js" type="module"><\/script>/)
   assert.doesNotMatch(html, /id="ticketBoard"|id="ticketForm"|id="ticketList"/)
   assert.doesNotMatch(html, /id="rechargePanel"|id="rechargeContent"|id="adminRechargeTools"/)
   assert.doesNotMatch(html, /我的工单|工单队列|新建工单|提交工单|充值历史|付款截图|付款凭证|二维码|固定面额/)
@@ -611,6 +611,103 @@ test('base path api session preserves query while stripping prefix', async () =>
   assert.equal(session.statusCode, 401)
   assert.equal(session.headers['Content-Type'], 'application/json; charset=utf-8')
   assert.deepEqual(jsonResponse(session), { error: 'sub2api token 无效或已过期' })
+  store.close()
+})
+
+test('base path keeps prefixed static aliases compatible with root fallback behavior', async () => {
+  const root = buildHarness()
+  const prefixed = buildHarnessWithBasePath('/ticket-system')
+
+  const rootPayments = await invokeStatic(root.handler, { url: '/payments' })
+  const prefixedPayments = await invokeStatic(prefixed.handler, { url: '/ticket-system/payments' })
+  const prefixedTickets = await invokeStatic(prefixed.handler, { url: '/ticket-system/tickets' })
+  const prefixedRevenue = await invokeStatic(prefixed.handler, { url: '/ticket-system/revenue' })
+  const prefixedStyles = await invokeStatic(prefixed.handler, { url: '/ticket-system/styles.css' })
+  const prefixedMissing = await invokeStatic(prefixed.handler, { url: '/ticket-system/missing-static-entry' })
+  const prefixedTraversal = await invokeStatic(prefixed.handler, { url: '/ticket-system/../package.json' })
+  const segmentBoundary = await invokeStatic(prefixed.handler, { url: '/ticket-systemish/payments' })
+
+  assert.equal(rootPayments.statusCode, 200)
+  assert.equal(prefixedPayments.statusCode, 200)
+  assert.equal(prefixedTickets.statusCode, 200)
+  assert.equal(prefixedRevenue.statusCode, 200)
+  assert.equal(prefixedStyles.statusCode, 200)
+  assert.equal(prefixedStyles.headers['Content-Type'], 'text/css; charset=utf-8')
+  assertPaymentShell(rootPayments.body)
+  assertPaymentShell(prefixedPayments.body)
+  assert.equal(prefixedPayments.body, rootPayments.body)
+  assertTicketShell(prefixedTickets.body)
+  assertRevenueShell(prefixedRevenue.body)
+  assert.match(prefixedStyles.body, /--color-bg|body\s*\{/) 
+  assert.equal(prefixedMissing.statusCode, 200)
+  assert.equal(prefixedTraversal.statusCode, 200)
+  assertTicketShell(prefixedMissing.body)
+  assertTicketShell(prefixedTraversal.body)
+  assert.equal(prefixedTraversal.body.includes('sub2api-ticket-system'), false)
+  assert.equal(segmentBoundary.statusCode, 200)
+  assertTicketShell(segmentBoundary.body)
+  assert.notEqual(segmentBoundary.body, prefixedPayments.body)
+
+  root.store.close()
+  prefixed.store.close()
+})
+
+test('base path dispatches prefixed session tickets recharge plan and revenue routes', async () => {
+  const { store, handler } = buildHarnessWithFetch(buildFetch(), {
+    publicBasePath: '/ticket-system',
+    revenueStatsNow: '2026-06-20T00:00:00.000Z',
+  })
+  seedRevenueStatsRows(store)
+
+  const session = await invoke(handler, { url: '/ticket-system/api/session?token=bad-token' })
+  assert.equal(session.statusCode, 401)
+  assert.deepEqual(jsonResponse(session), { error: 'sub2api token 无效或已过期' })
+
+  const createdTicket = await invoke(handler, {
+    method: 'POST',
+    url: '/ticket-system/api/tickets?token=user-token',
+    body: JSON.stringify({ title: '前缀工单', category: 'api', priority: 'normal', content: '前缀创建成功' }),
+  })
+  assert.equal(createdTicket.statusCode, 201)
+  const ticketId = jsonResponse(createdTicket).ticket.id
+
+  const ticketList = await invoke(handler, { url: '/ticket-system/api/tickets?token=user-token' })
+  assert.equal(ticketList.statusCode, 200)
+  assert.deepEqual(jsonResponse(ticketList).tickets.map((ticket) => ticket.id), [ticketId])
+
+  const createdPlan = await invoke(handler, {
+    method: 'POST',
+    url: '/ticket-system/api/admin/recharge/plans?token=admin-token',
+    body: JSON.stringify({
+      title: '前缀固定 50 元',
+      amount: 50,
+      currency: 'CNY',
+      instructions: '扫码付款后上传凭证',
+      enabled: true,
+      sort_order: 10,
+      qr_image: imagePayload(),
+    }),
+  })
+  assert.equal(createdPlan.statusCode, 201)
+  const planId = jsonResponse(createdPlan).plan.id
+
+  const publicPlans = await invoke(handler, { url: '/ticket-system/api/recharge/plans?token=user-token' })
+  assert.equal(publicPlans.statusCode, 200)
+  assert.equal(jsonResponse(publicPlans).plans.some((plan) => plan.id === planId), true)
+
+  const revenue = await invoke(handler, {
+    url: '/ticket-system/api/admin/revenue/stats?token=admin-token&preset=today',
+  })
+  assert.equal(revenue.statusCode, 200)
+  assert.equal(jsonResponse(revenue).range.from, '2026-06-20T00:00:00.000Z')
+  assert.equal(jsonResponse(revenue).range.to, '2026-06-21T00:00:00.000Z')
+
+  const revenueForbidden = await invoke(handler, {
+    url: '/ticket-system/api/admin/revenue/stats?token=user-token',
+  })
+  assert.equal(revenueForbidden.statusCode, 403)
+  assert.deepEqual(jsonResponse(revenueForbidden), { error: '只有管理员可以查看收入统计' })
+
   store.close()
 })
 
