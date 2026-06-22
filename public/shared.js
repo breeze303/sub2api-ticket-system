@@ -20,10 +20,40 @@ export function iframeQueryParams(search = window.location.search) {
   return new URLSearchParams(search)
 }
 
-export function apiUrl(path, query = {}, search = window.location.search) {
-  const url = new URL(path, window.location.origin)
+export function basePath(pathname = window.location.pathname) {
+  return pathname === '/ticket-system' || pathname.startsWith('/ticket-system/') ? '/ticket-system' : ''
+}
+
+function prefixedPath(path, pathname = window.location.pathname) {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`
+  return `${basePath(pathname)}${normalizedPath}`
+}
+
+function forwardedSearchParams(search) {
+  const params = new URLSearchParams()
   for (const [key, value] of iframeQueryParams(search).entries()) {
     if (!forwardedApiParams.has(key)) continue
+    params.set(key, value)
+  }
+  return params
+}
+
+export function assetUrl(path, pathname = window.location.pathname) {
+  return prefixedPath(path, pathname)
+}
+
+export function pageUrl(path, options = {}) {
+  const pathname = options.pathname ?? window.location.pathname
+  const url = new URL(prefixedPath(path, pathname), window.location.origin)
+  for (const [key, value] of forwardedSearchParams(options.search ?? window.location.search).entries()) {
+    url.searchParams.set(key, value)
+  }
+  return url.toString()
+}
+
+export function apiUrl(path, query = {}, search = window.location.search, pathname = window.location.pathname) {
+  const url = new URL(prefixedPath(path, pathname), window.location.origin)
+  for (const [key, value] of forwardedSearchParams(search).entries()) {
     url.searchParams.set(key, value)
   }
   for (const [key, value] of Object.entries(query)) {
