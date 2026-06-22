@@ -148,10 +148,12 @@ async function startServer(args) {
   const admin = actor('admin')
   const user = actor('user')
   const planResult = store.createRechargePlan(admin, {
-    title: '固定 50 元充值',
-    amount: 50,
-    currency: 'CNY',
-    instructions: '请按固定金额付款，提交交易号和付款截图。',
+    title: '支付 1 CNY 到账 10 USD',
+    payment_amount: 1,
+    payment_currency: 'CNY',
+    credit_amount: 10,
+    credit_currency: 'USD',
+    instructions: '请支付 1 CNY，提交交易号和付款截图，审核后到账 10 USD。',
     enabled: true,
     sort_order: 1,
     qr_image: {
@@ -382,15 +384,17 @@ async function navigateAdmin(page, port) {
 
 async function createPlanThroughUi(page) {
   await click(page, '#resetAdminRechargePlanBtn')
-  await typeValue(page, '#adminRechargePlanTitle', '固定 80 元充值')
-  await typeValue(page, '#adminRechargePlanAmount', '80')
-  await typeValue(page, '#adminRechargePlanCurrency', 'CNY')
+  await typeValue(page, '#adminRechargePlanTitle', '支付 1 CNY 到账 10 USD')
+  await typeValue(page, '#adminRechargePlanPaymentAmount', '1')
+  await typeValue(page, '#adminRechargePlanPaymentCurrency', 'CNY')
+  await typeValue(page, '#adminRechargePlanCreditAmount', '10')
+  await typeValue(page, '#adminRechargePlanCreditCurrency', 'USD')
   await typeValue(page, '#adminRechargePlanSort', '8')
-  await typeValue(page, '#adminRechargePlanInstructions', 'QA 固定金额付款说明')
+  await typeValue(page, '#adminRechargePlanInstructions', 'QA 拆分金额付款说明')
   await attachSyntheticQr(page)
   await waitFor(page, 'document.body.innerText.includes("admin-qr.png")')
   await click(page, '#saveAdminRechargePlanBtn')
-  await waitFor(page, 'document.body.innerText.includes("充值方案已创建") && document.body.innerText.includes("固定 80 元充值")')
+  await waitFor(page, 'document.body.innerText.includes("充值方案已创建") && document.body.innerText.includes("支付 1 CNY") && document.body.innerText.includes("到账 10 USD")')
   await click(page, '#toggleAdminRechargePlanBtn')
   await waitFor(page, 'document.body.innerText.includes("方案已停用") && document.querySelector("#toggleAdminRechargePlanBtn")?.innerText.includes("启用方案")')
   await click(page, '#toggleAdminRechargePlanBtn')

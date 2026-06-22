@@ -146,10 +146,12 @@ async function startServer() {
   const admin = actor('admin')
   const user = actor('user')
   const plan = store.createRechargePlan(admin, {
-    title: '固定 50 元充值',
-    amount: 50,
-    currency: 'CNY',
-    instructions: 'QA 固定面额：请按二维码付款并提交付款流水号。',
+    title: '支付 1 CNY 到账 10 USD',
+    payment_amount: 1,
+    payment_currency: 'CNY',
+    credit_amount: 10,
+    credit_currency: 'USD',
+    instructions: 'QA 拆分金额：支付 1 CNY，实际到账 10 USD。',
     enabled: true,
     sort_order: 1,
     qr_image: { name: 'fixed-50-qr.png', type: 'image/png', content: qrBuffer },
@@ -316,6 +318,21 @@ async function click(page, selector) {
   }
 }
 
+async function clickAdminOrderByText(page, text) {
+  await waitFor(page, `(() => Array.from(document.querySelectorAll('[data-admin-order-id]')).some((button) => button.textContent.includes(${JSON.stringify(text)})))()`)
+  const orderId = await evaluate(page, `(() => {
+    return Array.from(document.querySelectorAll('[data-admin-order-id]')).find((button) => button.textContent.includes(${JSON.stringify(text)}))?.dataset.adminOrderId || ''
+  })()`)
+  if (!orderId) throw new Error(`Admin order row not found for ${text}`)
+  await evaluate(page, `(() => {
+    const button = document.querySelector(${JSON.stringify(`[data-admin-order-id="${orderId}"]`)})
+    button.scrollIntoView({ block: 'center', inline: 'nearest' })
+    button.click()
+    return true
+  })()`)
+  await waitFor(page, `document.querySelector('.admin-recharge-detail')?.innerText.includes(${JSON.stringify(text)})`)
+}
+
 async function typeValue(page, selector, value) {
   await waitFor(page, `Boolean(document.querySelector(${JSON.stringify(selector)}))`)
   await evaluate(page, `(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
@@ -389,8 +406,29 @@ async function assertNoTicketUi(page) {
   if (!clean) throw new Error('Payment page rendered ticket controls')
 }
 
+async function assertRevenueLinkPreservesToken(page) {
+  const link = await evaluate(page, 'document.querySelector("#revenueStatsLink")?.href || ""')
+  const parsed = new URL(link)
+  if (parsed.pathname !== '/revenue') throw new Error(`Revenue link used unexpected path: ${link}`)
+  for (const [key, value] of [['token', 'user-token'], ['theme', 'light'], ['lang', 'zh'], ['ui_mode', 'embedded']]) {
+    if (parsed.searchParams.get(key) !== value) throw new Error(`Revenue link did not preserve ${key}: ${link}`)
+  }
+}
+
+async function selectedPlanHasQr(page) {
+  const hasQr = await evaluate(page, `Boolean(document.querySelector('.recharge-selected .recharge-qr'))`)
+  if (!hasQr) throw new Error('Selected split payment plan did not render QR image')
+}
+
 async function injectTicketEventNoop(page, port) {
-  const beforeText = await evaluate(page, 'document.querySelector("#rechargeContent")?.innerText || ""')
+  await delay(700)
+  const beforeSnapshot = await evaluate(page, `(() => {
+    const selected = document.querySelector('.recharge-order-head')?.closest('.recharge-selected')?.innerText || ''
+    const selectedOrder = document.querySelector('.recharge-selected .recharge-order-head strong')?.textContent?.trim() || ''
+    const selectedStatus = document.querySelector('.recharge-selected .badge')?.textContent?.trim() || ''
+    const historyIds = Array.from(document.querySelectorAll('[data-order-id]')).map((node) => node.dataset.orderId).sort()
+    return { selected, selectedOrder, selectedStatus, historyIds }
+  })()`)
   await trackFetches(page, 'ticket-event-on-payment-page')
   await createTicketThroughApi(port, 'user-token', 'QA 反向 SSE 工单样本')
   await delay(500)
@@ -399,12 +437,16 @@ async function injectTicketEventNoop(page, port) {
   if (ticketFetch) throw new Error(`Payment page fetched ticket endpoint after ticket SSE: ${ticketFetch}`)
   await assertNoTicketUi(page)
   const paymentStateOk = await evaluate(page, `(() => {
-    const text = document.querySelector('#rechargeContent')?.innerText || ''
-    return document.querySelector('#rechargePanel') && text === ${JSON.stringify(beforeText)}
+    const selected = document.querySelector('.recharge-order-head')?.closest('.recharge-selected')?.innerText || ''
+    const selectedOrder = document.querySelector('.recharge-selected .recharge-order-head strong')?.textContent?.trim() || ''
+    const selectedStatus = document.querySelector('.recharge-selected .badge')?.textContent?.trim() || ''
+    const historyIds = Array.from(document.querySelectorAll('[data-order-id]')).map((node) => node.dataset.orderId).sort()
+    const current = { selected, selectedOrder, selectedStatus, historyIds }
+    return Boolean(document.querySelector('#rechargePanel')) && JSON.stringify(current) === ${JSON.stringify(JSON.stringify(beforeSnapshot))}
   })()`)
   if (!paymentStateOk) throw new Error('Payment page changed visible payment state after ticket SSE')
   await click(page, '#refreshUserRechargeBtn')
-  await waitFor(page, 'document.body.innerText.includes("固定 50 元充值")')
+  await waitFor(page, 'document.body.innerText.includes("支付 1 CNY") && document.body.innerText.includes("到账 10 USD")')
 }
 
 async function assertMobileFits(page) {
@@ -423,15 +465,13 @@ async function assertMobileFits(page) {
 async function runUserFlow(page, port, screenshotPath, args) {
   const url = `http://127.0.0.1:${port}${args.basePath}?token=user-token&theme=light&lang=zh&ui_mode=embedded`
   await navigate(page, url, { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })
-  await waitFor(page, 'document.body.innerText.includes("固定 50 元充值")')
+  await waitFor(page, 'document.body.innerText.includes("支付 1 CNY") && document.body.innerText.includes("到账 10 USD")')
   await assertNoTicketUi(page)
+  await assertRevenueLinkPreservesToken(page)
   const noAmountInput = await evaluate(page, `!Array.from(document.querySelectorAll('input')).some((input) => /amount|金额|面额/i.test(input.name || input.id || input.placeholder || ''))`)
   if (!noAmountInput) throw new Error('User page exposed arbitrary amount input')
   await click(page, '.recharge-plan')
-  await waitFor(page, 'document.querySelector(".recharge-qr") && document.body.innerText.includes("当前订单")')
-  await click(page, '#submitRechargeBtn')
-  await waitFor(page, 'document.querySelector("#toast")?.innerText.includes("请填写付款参考号")')
-  await typeValue(page, '#rechargeReferenceInput', '<img src=x onerror=alert(1)> QA-PAY-REF-NEW')
+  await selectedPlanHasQr(page)
   await click(page, '#submitRechargeBtn')
   await waitFor(page, 'document.querySelector("#toast")?.innerText.includes("请上传付款截图")')
   await attachPng(page, '#rechargeProofInput', 'proof.png', proofBuffer.toString('base64'))
@@ -440,23 +480,31 @@ async function runUserFlow(page, port, screenshotPath, args) {
   await waitFor(page, 'document.querySelector(".recharge-history-list")?.innerText.includes("submitted")')
   const injected = await evaluate(page, 'Boolean(window.__qaInjected || document.querySelector("img[onerror]"))')
   if (injected) throw new Error('Payment reference was not safely escaped')
+  const submittedOrder = await evaluate(page, `(() => {
+    const orderId = document.querySelector('.recharge-selected .recharge-order-head strong')?.textContent?.trim() || ''
+    const text = document.querySelector('.recharge-selected')?.innerText || ''
+    const reference = text.match(/AUTO-[A-Za-z0-9-]+/)?.[0] || ''
+    return { orderId, reference }
+  })()`)
   if (args.injectTicketEvent) await injectTicketEventNoop(page, port)
   await assertNoTicketUi(page)
   await screenshot(page, screenshotPath)
-  return { url }
+  return { url, submittedOrder }
 }
 
 async function createPlanThroughUi(page) {
   await click(page, '#resetAdminRechargePlanBtn')
-  await typeValue(page, '#adminRechargePlanTitle', '固定 80 元充值')
-  await typeValue(page, '#adminRechargePlanAmount', '80')
-  await typeValue(page, '#adminRechargePlanCurrency', 'CNY')
+  await typeValue(page, '#adminRechargePlanTitle', '支付 1 CNY 到账 10 USD')
+  await typeValue(page, '#adminRechargePlanPaymentAmount', '1')
+  await typeValue(page, '#adminRechargePlanPaymentCurrency', 'CNY')
+  await typeValue(page, '#adminRechargePlanCreditAmount', '10')
+  await typeValue(page, '#adminRechargePlanCreditCurrency', 'USD')
   await typeValue(page, '#adminRechargePlanSort', '8')
-  await typeValue(page, '#adminRechargePlanInstructions', 'QA 固定金额付款说明')
+  await typeValue(page, '#adminRechargePlanInstructions', 'QA 拆分金额付款说明')
   await attachPng(page, '#adminRechargePlanQrInput', 'admin-qr.png', qrBuffer.toString('base64'))
   await waitFor(page, 'document.body.innerText.includes("admin-qr.png")')
   await click(page, '#saveAdminRechargePlanBtn')
-  await waitFor(page, 'document.body.innerText.includes("充值方案已创建") && document.body.innerText.includes("固定 80 元充值")')
+  await waitFor(page, 'document.body.innerText.includes("充值方案已创建") && document.body.innerText.includes("支付 1 CNY") && document.body.innerText.includes("到账 10 USD")')
   await click(page, '#toggleAdminRechargePlanBtn')
   await waitFor(page, 'document.body.innerText.includes("方案已停用") && document.querySelector("#toggleAdminRechargePlanBtn")?.innerText.includes("启用方案")')
   await click(page, '#toggleAdminRechargePlanBtn')
@@ -465,16 +513,18 @@ async function createPlanThroughUi(page) {
 
 async function runAdminFlow(page, port, screenshotPath, args) {
   const url = `http://127.0.0.1:${port}${args.basePath}?token=admin-token&theme=dark&lang=zh&ui_mode=embedded`
-  const approveReference = args.role === 'admin' ? 'QA-APPROVE-REF-001' : 'QA-PAY-REF-NEW'
+  const approveReference = args.approveReference || (args.role === 'admin' ? 'QA-APPROVE-REF-001' : 'QA-PAY-REF-NEW')
   await navigate(page, url, { width: 1280, height: 940, deviceScaleFactor: 1, mobile: false })
-  await waitFor(page, 'document.body.innerText.includes("充值管理") && document.body.innerText.includes("充值订单审核")')
+  await waitFor(page, 'document.body.innerText.includes("充值管理") && document.body.innerText.includes("订单管理")')
   await assertNoTicketUi(page)
   await createPlanThroughUi(page)
+  await click(page, '[data-admin-view="orders"]')
+  await waitFor(page, 'document.body.innerText.includes("查看付款凭证")')
 
   await waitFor(page, 'document.body.innerText.includes("QA-REJECT-REF-001")')
   await typeValue(page, '#adminRechargeSearch', 'QA-REJECT-REF-001')
   await click(page, '#applyAdminRechargeFiltersBtn')
-  await click(page, '[data-admin-order-id]')
+  await clickAdminOrderByText(page, 'QA-REJECT-REF-001')
   await waitFor(page, 'document.body.innerText.includes("QA-REJECT-REF-001") && document.querySelector(".admin-proof-box img")')
   await click(page, '#rejectRechargeOrderBtn')
   await waitFor(page, 'document.querySelector("#toast")?.innerText.includes("请填写拒绝原因")')
@@ -484,7 +534,7 @@ async function runAdminFlow(page, port, screenshotPath, args) {
 
   await typeValue(page, '#adminRechargeSearch', 'QA-RETRY-REF-001')
   await click(page, '#applyAdminRechargeFiltersBtn')
-  await click(page, '[data-admin-order-id]')
+  await clickAdminOrderByText(page, 'QA-RETRY-REF-001')
   await waitFor(page, 'document.body.innerText.includes("QA-RETRY-REF-001")')
   await evaluate(page, '(() => { window.confirm = () => true; return true })()')
   await typeValue(page, '#adminRechargeReviewNote', 'QA 首次失败')
@@ -496,7 +546,7 @@ async function runAdminFlow(page, port, screenshotPath, args) {
 
   await typeValue(page, '#adminRechargeSearch', approveReference)
   await click(page, '#applyAdminRechargeFiltersBtn')
-  await click(page, '[data-admin-order-id]')
+  await clickAdminOrderByText(page, approveReference)
   await waitFor(page, `document.body.innerText.includes(${JSON.stringify(approveReference)})`)
   await typeValue(page, '#adminRechargeReviewNote', 'QA 确认到账')
   await click(page, '#approveRechargeOrderBtn')
@@ -511,7 +561,7 @@ async function runAdminFlow(page, port, screenshotPath, args) {
 async function runMobileFlow(page, port, screenshotPath) {
   const url = `http://127.0.0.1:${port}/payments?token=admin-token&theme=light&lang=zh&ui_mode=embedded`
   await navigate(page, url, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
-  await waitFor(page, 'document.body.innerText.includes("固定 50 元充值") && document.body.innerText.includes("充值管理")')
+  await waitFor(page, 'document.body.innerText.includes("支付 1 CNY") && document.body.innerText.includes("到账 10 USD") && document.body.innerText.includes("充值管理")')
   await assertNoTicketUi(page)
   await assertMobileFits(page)
   await screenshot(page, screenshotPath)
@@ -579,7 +629,7 @@ async function main() {
       return
     }
     const user = await runUserFlow(page, port, screenshots.user, args)
-    const admin = await runAdminFlow(page, port, screenshots.admin, args)
+    const admin = await runAdminFlow(page, port, args.screenshot || screenshots.admin, { ...args, approveReference: user.submittedOrder.reference || user.submittedOrder.orderId })
     const mobile = await runMobileFlow(page, port, screenshots.mobile)
     const approvedNewCalls = calls.filter((call) => call.notes.includes('QA 确认到账')).length
     const retryCalls = calls.filter((call) => call.orderId === retryOrder.id).length

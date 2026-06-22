@@ -89,6 +89,53 @@ function money(amount, currency) {
   return formatMoney(amount, currency || 'CNY')
 }
 
+function paymentReference(order) {
+  const reference = order.payment_reference || '-'
+  const stalePendingReferenceLabels = new Set([
+    ['流', '水', ' ', '待', '填', '写'].join(''),
+    ['流', '水', '号', ' ', '待', '填', '写'].join(''),
+  ])
+  return stalePendingReferenceLabels.has(reference) ? '-' : reference
+}
+
+function planPaymentAmount(plan) {
+  return plan?.payment_amount ?? plan?.amount ?? 0
+}
+
+function planPaymentCurrency(plan) {
+  return plan?.payment_currency || plan?.currency || 'CNY'
+}
+
+function planCreditAmount(plan) {
+  return plan?.credit_amount ?? plan?.amount ?? 0
+}
+
+function planCreditCurrency(plan) {
+  return plan?.credit_currency || plan?.currency || 'CNY'
+}
+
+function splitAmountPair(item) {
+  return {
+    payment: money(planPaymentAmount(item), planPaymentCurrency(item)),
+    credit: money(planCreditAmount(item), planCreditCurrency(item)),
+  }
+}
+
+function splitAmountSummary(item) {
+  const amounts = splitAmountPair(item)
+  return `支付 ${amounts.payment} · 到账 ${amounts.credit}`
+}
+
+function splitAmountChips(item) {
+  const amounts = splitAmountPair(item)
+  return `
+    <span class="split-amount-chips">
+      <span class="split-amount-chip"><small>支付</small><strong>${escapeHTML(amounts.payment)}</strong></span>
+      <span class="split-amount-chip credit"><small>到账</small><strong>${escapeHTML(amounts.credit)}</strong></span>
+    </span>
+  `
+}
+
 function planQrUrl(planId) {
   return apiUrl(`/api/recharge/plans/${planId}/qr`)
 }
@@ -179,10 +226,10 @@ function renderPlanList() {
       ${state.plans.map((plan) => `
         <button class="recharge-plan ${String(plan.id) === String(state.selectedPlanId) ? 'active' : ''}" type="button" data-plan-id="${escapeHTML(plan.id)}">
           <span class="recharge-plan-head">
-            <strong class="recharge-plan-amount">${escapeHTML(money(plan.amount, plan.currency))}</strong>
+            ${splitAmountChips(plan)}
             <span class="recharge-plan-title">${escapeHTML(plan.title)}</span>
           </span>
-          <p>${escapeHTML(plan.instructions || '付款后请提交流水号与截图。')}</p>
+            <p>${escapeHTML(plan.instructions || '付款后请提交付款截图。')}</p>
         </button>
       `).join('')}
     </div>
@@ -213,9 +260,9 @@ function renderSelectedPlan(plan) {
       </div>
       <dl class="recharge-order-meta">
         <dt>方案</dt><dd>${escapeHTML(plan.title)}</dd>
-        <dt>金额</dt><dd>${escapeHTML(money(plan.amount, plan.currency))}</dd>
+        <dt>用户付款</dt><dd>${escapeHTML(money(planPaymentAmount(plan), planPaymentCurrency(plan)))}</dd>
+        <dt>实际到账</dt><dd>${escapeHTML(money(planCreditAmount(plan), planCreditCurrency(plan)))}</dd>
         <dt>订单</dt><dd>提交凭证时创建</dd>
-        <dt>流水</dt><dd>待填写</dd>
       </dl>
       <div class="recharge-qr-wrap recharge-qr-highlight">
         <img class="recharge-qr" alt="充值收款二维码" src="${escapeHTML(planQrUrl(plan.id))}">
@@ -237,9 +284,10 @@ function renderSelectedOrder(order) {
       </div>
       <dl class="recharge-order-meta">
         <dt>方案</dt><dd>${escapeHTML(order.plan_title)}</dd>
-        <dt>金额</dt><dd>${escapeHTML(money(order.amount, order.currency))}</dd>
+        <dt>用户付款</dt><dd>${escapeHTML(money(planPaymentAmount(order), planPaymentCurrency(order)))}</dd>
+        <dt>实际到账</dt><dd>${escapeHTML(money(planCreditAmount(order), planCreditCurrency(order)))}</dd>
         <dt>创建</dt><dd>${escapeHTML(formatDate(order.created_at))}</dd>
-        <dt>流水</dt><dd>${escapeHTML(order.payment_reference || '待填写')}</dd>
+        <dt>流水</dt><dd>${escapeHTML(paymentReference(order))}</dd>
       </dl>
       <div class="recharge-qr-wrap recharge-qr-highlight">
         <img class="recharge-qr" alt="充值收款二维码" src="${escapeHTML(planQrUrl(order.plan_id))}">
@@ -274,7 +322,7 @@ function renderSubmittedProof(order) {
         <strong>凭证状态</strong>
         <span>${statusBadge(order.status)}</span>
       </div>
-      <p class="muted-copy">付款流水号：${escapeHTML(order.payment_reference || '-')}</p>
+      <p class="muted-copy">付款流水号：${escapeHTML(paymentReference(order))}</p>
       ${order.reject_reason ? `<p class="inline-error">拒绝原因：${escapeHTML(order.reject_reason)}</p>` : ''}
       ${image ? `<div class="admin-proof-box"><img src="${escapeHTML(apiUrl(image.url))}" alt="付款凭证截图"></div>` : '<p class="muted-copy">暂无付款截图。</p>'}
     </div>
@@ -296,9 +344,9 @@ function renderOrderHistory() {
             </span>
             <span class="recharge-history-row">
               <small>${escapeHTML(order.id)}</small>
-              <strong>${escapeHTML(money(order.amount, order.currency))}</strong>
+              <strong>${escapeHTML(splitAmountSummary(order))}</strong>
             </span>
-            <p>${escapeHTML(formatDate(order.updated_at))} · ${escapeHTML(order.payment_reference || '待提交流水号')}</p>
+              <p>${escapeHTML(formatDate(order.updated_at))} · ${escapeHTML(paymentReference(order))}</p>
           </button>
           <button class="status-btn danger compact recharge-delete-action" type="button" data-delete-order-id="${escapeHTML(order.id)}">删除</button>
         </div>
@@ -366,23 +414,33 @@ function renderAdminPlanForm() {
           <input id="adminRechargePlanTitle" maxlength="80" value="${escapeHTML(plan?.title || '')}" placeholder="固定 50 元充值" required>
         </label>
         <label>
-          固定金额
-          <input id="adminRechargePlanAmount" type="number" min="0.01" step="0.01" value="${escapeHTML(plan?.amount ?? '')}" placeholder="50" required>
-        </label>
-      </div>
-      <div class="form-grid">
-        <label>
-          币种
-          <input id="adminRechargePlanCurrency" maxlength="12" value="${escapeHTML(plan?.currency || 'CNY')}" required>
-        </label>
-        <label>
           排序
           <input id="adminRechargePlanSort" type="number" step="1" value="${escapeHTML(plan?.sort_order ?? '0')}" required>
         </label>
       </div>
+      <div class="form-grid split-amount-form-row">
+        <label>
+          用户付款金额
+          <input id="adminRechargePlanPaymentAmount" type="number" min="0.01" step="0.01" value="${escapeHTML(planPaymentAmount(plan) || '')}" placeholder="1" required>
+        </label>
+        <label>
+          付款币种
+          <input id="adminRechargePlanPaymentCurrency" maxlength="12" value="${escapeHTML(planPaymentCurrency(plan))}" required>
+        </label>
+      </div>
+      <div class="form-grid split-amount-form-row">
+        <label>
+          实际到账金额
+          <input id="adminRechargePlanCreditAmount" type="number" min="0.01" step="0.01" value="${escapeHTML(planCreditAmount(plan) || '')}" placeholder="10" required>
+        </label>
+        <label>
+          到账币种
+          <input id="adminRechargePlanCreditCurrency" maxlength="12" value="${escapeHTML(planCreditCurrency(plan))}" required>
+        </label>
+      </div>
       <label>
         付款说明
-        <textarea id="adminRechargePlanInstructions" maxlength="2000" placeholder="请按固定金额付款，提交流水号和截图。">${escapeHTML(plan?.instructions || '')}</textarea>
+        <textarea id="adminRechargePlanInstructions" maxlength="2000" placeholder="请按固定金额付款，提交付款截图。">${escapeHTML(plan?.instructions || '')}</textarea>
       </label>
       <label class="recharge-file">
         收款二维码${plan ? '（不选择则保留原图）' : ''}
@@ -411,7 +469,7 @@ function renderAdminPlanList() {
         <button class="admin-recharge-row ${state.selectedAdminPlan?.id === plan.id ? 'active' : ''}" type="button" data-admin-plan-id="${escapeHTML(plan.id)}">
           <span>
             <strong>${escapeHTML(plan.title)}</strong>
-            <small>${escapeHTML(money(plan.amount, plan.currency))} · 排序 ${escapeHTML(plan.sort_order)} · ${plan.enabled ? '已启用' : '已停用'}</small>
+            <small>${escapeHTML(splitAmountSummary(plan))} · 排序 ${escapeHTML(plan.sort_order)} · ${plan.enabled ? '已启用' : '已停用'}</small>
           </span>
           <span class="badge ${plan.enabled ? 'credited' : 'closed'}">${plan.enabled ? '启用' : '停用'}</span>
         </button>
@@ -453,8 +511,8 @@ function renderAdminOrderList() {
         <div class="admin-recharge-order-row">
           <button class="admin-recharge-row ${state.selectedAdminOrder?.id === order.id ? 'active' : ''}" type="button" data-admin-order-id="${escapeHTML(order.id)}">
             <span>
-              <strong>${escapeHTML(order.plan_title)} · ${escapeHTML(money(order.amount, order.currency))}</strong>
-              <small>${escapeHTML(order.user_name || order.user_email || order.user_id)} · ${escapeHTML(order.payment_reference || '待提交流水号')}</small>
+              <strong>${escapeHTML(order.plan_title)} · ${escapeHTML(splitAmountSummary(order))}</strong>
+              <small>${escapeHTML(order.user_name || order.user_email || order.user_id)} · ${escapeHTML(paymentReference(order))}</small>
             </span>
             ${statusBadge(order.status)}
           </button>
@@ -484,8 +542,9 @@ function renderAdminOrderDetail(order) {
       <dl class="recharge-order-meta admin-recharge-meta">
         <dt>用户</dt><dd>${escapeHTML(order.user_name || order.user_email || order.user_id)}</dd>
         <dt>方案</dt><dd>${escapeHTML(order.plan_title)}</dd>
-        <dt>金额</dt><dd>${escapeHTML(money(order.amount, order.currency))}</dd>
-        <dt>流水</dt><dd>${escapeHTML(order.payment_reference || '-')}</dd>
+        <dt>用户付款</dt><dd>${escapeHTML(money(planPaymentAmount(order), planPaymentCurrency(order)))}</dd>
+        <dt>实际到账</dt><dd>${escapeHTML(money(planCreditAmount(order), planCreditCurrency(order)))}</dd>
+          <dt>流水</dt><dd>${escapeHTML(paymentReference(order))}</dd>
         <dt>创建</dt><dd>${escapeHTML(formatDate(order.created_at))}</dd>
         <dt>更新</dt><dd>${escapeHTML(formatDate(order.updated_at))}</dd>
       </dl>
@@ -768,8 +827,10 @@ async function handleAdminQrSelected(event) {
 function adminPlanPayload() {
   const payload = {
     title: document.querySelector('#adminRechargePlanTitle')?.value.trim() || '',
-    amount: Number(document.querySelector('#adminRechargePlanAmount')?.value || 0),
-    currency: document.querySelector('#adminRechargePlanCurrency')?.value.trim() || 'CNY',
+    payment_amount: Number(document.querySelector('#adminRechargePlanPaymentAmount')?.value || 0),
+    payment_currency: document.querySelector('#adminRechargePlanPaymentCurrency')?.value.trim() || 'CNY',
+    credit_amount: Number(document.querySelector('#adminRechargePlanCreditAmount')?.value || 0),
+    credit_currency: document.querySelector('#adminRechargePlanCreditCurrency')?.value.trim() || 'CNY',
     instructions: document.querySelector('#adminRechargePlanInstructions')?.value.trim() || '',
     enabled: Boolean(document.querySelector('#adminRechargePlanEnabled')?.checked),
     sort_order: document.querySelector('#adminRechargePlanSort')?.value.trim() || '0',

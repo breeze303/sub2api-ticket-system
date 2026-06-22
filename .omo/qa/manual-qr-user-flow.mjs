@@ -12,7 +12,7 @@ const validPngBuffer = Buffer.from(validPngBase64, 'base64')
 
 function parseArgs(argv) {
   const out = {
-    planTitle: '固定 50 元充值',
+    planTitle: '支付 1 CNY 到账 10 USD',
     reference: 'QA-REF-001',
     expectProofError: false,
     mobile: false,
@@ -83,9 +83,11 @@ async function startServer() {
   }
   const planResult = store.createRechargePlan(admin, {
     title: startServer.planTitle,
-    amount: 50,
-    currency: 'CNY',
-    instructions: '请按固定金额付款，提交交易号和付款截图。',
+    payment_amount: 1,
+    payment_currency: 'CNY',
+    credit_amount: 10,
+    credit_currency: 'USD',
+    instructions: '请支付 1 CNY，提交交易号和付款截图，审核后到账 10 USD。',
     enabled: true,
     sort_order: 1,
     qr_image: {

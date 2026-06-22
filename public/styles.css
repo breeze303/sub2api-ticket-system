@@ -589,11 +589,11 @@ textarea:focus {
 }
 
 .recharge-plan {
-  display: inline-flex;
-  flex: 0 1 156px;
-  align-items: center;
-  max-width: 176px;
-  min-width: 128px;
+  display: grid;
+  flex: 1 1 240px;
+  align-items: stretch;
+  max-width: 320px;
+  min-width: 220px;
   min-height: 44px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -633,7 +633,51 @@ textarea:focus {
   align-items: flex-start;
   flex-direction: column;
   justify-content: flex-start;
+  gap: var(--space-2);
+}
+
+.split-amount-form-row {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  padding: var(--space-2);
+}
+
+.split-amount-chips {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+.split-amount-chip {
+  display: grid;
   gap: 2px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  padding: var(--space-2);
+}
+
+.split-amount-chip.credit {
+  border-color: color-mix(in srgb, var(--green) 34%, var(--line));
+  background: color-mix(in srgb, var(--green) 7%, var(--panel));
+}
+
+.split-amount-chip small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.split-amount-chip strong {
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
 }
 
 .recharge-plan strong,
@@ -1926,9 +1970,9 @@ textarea:focus {
   }
 
   .recharge-plan {
-    flex: 1 1 128px;
-    max-width: calc(50% - var(--space-1));
-    min-width: 120px;
+    flex: 1 1 100%;
+    max-width: none;
+    min-width: 0;
     padding: var(--space-1) var(--space-2);
   }
 
@@ -1943,6 +1987,7 @@ textarea:focus {
   }
 
   .form-grid,
+  .split-amount-form-row,
   .filter-bar,
   .summary-grid,
   .filter-actions {
@@ -2119,8 +2164,12 @@ textarea:focus {
   }
 
   .recharge-plan {
-    flex-basis: 124px;
-    min-width: 116px;
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  .split-amount-chips {
+    grid-template-columns: 1fr;
   }
 
   .recharge-qr-highlight {
