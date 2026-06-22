@@ -16,30 +16,31 @@ Options:
   --check-existing-routes        Also verify /tickets and /payments stay isolated
   --help                         Show this help text
 `
-const totals = { CNY: '300.30', USD: '19.99' }
+const totals = { CNY: '1.00', USD: '19.99' }
+const creditedCompatibilityTotals = { CNY: '10.00', USD: '109.99' }
 const fixtureStats = {
   range: { from: '2026-06-01T00:00:00.000Z', to: '2026-07-01T00:00:00.000Z', preset: '30d', currency: '' },
   currencies: [
-    { currency: 'CNY', credited_amount: totals.CNY, credited_count: 2, average_credited_amount: '150.15' },
-    { currency: 'USD', credited_amount: totals.USD, credited_count: 1, average_credited_amount: totals.USD },
+    { currency: 'CNY', payment_amount: totals.CNY, payment_count: 2, average_payment_amount: '150.15', credited_amount: creditedCompatibilityTotals.CNY, credited_count: 9, average_credited_amount: '111.03' },
+    { currency: 'USD', payment_amount: totals.USD, payment_count: 1, average_payment_amount: totals.USD, credited_amount: creditedCompatibilityTotals.USD, credited_count: 7, average_credited_amount: creditedCompatibilityTotals.USD },
   ],
   pipeline_snapshot: [
-    { status: 'submitted', count: 1, amounts: [{ currency: 'CNY', amount: '88.88' }] },
-    { status: 'rejected', count: 1, amounts: [{ currency: 'USD', amount: '9.99' }] },
-    { status: 'credit_failed', count: 1, amounts: [{ currency: 'CNY', amount: '66.66' }] },
+    { status: 'submitted', count: 1, amounts: [{ currency: 'CNY', payment_amount: '88.88', amount: '188.88' }] },
+    { status: 'rejected', count: 1, amounts: [{ currency: 'USD', payment_amount: '9.99', amount: '109.99' }] },
+    { status: 'credit_failed', count: 1, amounts: [{ currency: 'CNY', payment_amount: '66.66', amount: '166.66' }] },
   ],
   daily_series: [
-    { date: '2026-06-15', currency: 'CNY', credited_amount: '100.10', credited_count: 1 },
-    { date: '2026-06-18', currency: 'CNY', credited_amount: '200.20', credited_count: 1 },
-    { date: '2026-06-20', currency: 'USD', credited_amount: totals.USD, credited_count: 1 },
+    { date: '2026-06-15', currency: 'CNY', payment_amount: '100.10', payment_count: 1, credited_amount: '900.10', credited_count: 9 },
+    { date: '2026-06-18', currency: 'CNY', payment_amount: '200.20', payment_count: 1, credited_amount: '800.20', credited_count: 8 },
+    { date: '2026-06-20', currency: 'USD', payment_amount: totals.USD, payment_count: 1, credited_amount: creditedCompatibilityTotals.USD, credited_count: 7 },
   ],
   top_plans: [
-    { plan_id: 'plan-cny-pro', plan_title: 'CNY Pro', currency: 'CNY', credited_amount: totals.CNY, credited_count: 2 },
-    { plan_id: 'plan-usd-basic', plan_title: 'USD Basic', currency: 'USD', credited_amount: totals.USD, credited_count: 1 },
+    { plan_id: 'plan-cny-pro', plan_title: '支付 1 CNY 到账 10 USD', currency: 'CNY', payment_amount: totals.CNY, payment_count: 2, credited_amount: creditedCompatibilityTotals.CNY, credited_count: 9 },
+    { plan_id: 'plan-usd-basic', plan_title: 'USD Basic', currency: 'USD', payment_amount: totals.USD, payment_count: 1, credited_amount: creditedCompatibilityTotals.USD, credited_count: 7 },
   ],
-  top_users: [{ masked_user_id: 'user_0101', currency: 'CNY', credited_amount: totals.CNY, credited_count: 2 }, { masked_user_id: 'user_0202', currency: 'USD', credited_amount: totals.USD, credited_count: 1 }],
+  top_users: [{ masked_user_id: 'user_0101', currency: 'CNY', payment_amount: totals.CNY, payment_count: 2, credited_amount: creditedCompatibilityTotals.CNY, credited_count: 9 }, { masked_user_id: 'user_0202', currency: 'USD', payment_amount: totals.USD, payment_count: 1, credited_amount: creditedCompatibilityTotals.USD, credited_count: 7 }],
   generated_at: '2026-06-20T00:00:00.000Z',
-  fixture_notes: { excluded_outside_range: { currency: 'CNY', credited_amount: '999.99', credited_at: '2026-05-01T00:00:00.000Z' }, pipeline_only_statuses: ['submitted', 'rejected', 'credit_failed'] },
+  fixture_notes: { excluded_outside_range: { currency: 'CNY', payment_amount: '999.99', credited_at: '2026-05-01T00:00:00.000Z' }, pipeline_only_statuses: ['submitted', 'rejected', 'credit_failed'] },
 }
 const fixtureRevenueClient = `
 const session = await fetch('/api/session').then((res) => res.json())
@@ -56,6 +57,11 @@ else {
 const staticFiles = new Set(['/styles.css', '/shared.js', '/revenue.js', '/tickets.js', '/payments.js', '/app.js'])
 
 function fail(message) { throw new Error(message) }
+function parseGeckodriverPort(output) {
+  const match = /Listening on\s+127[.]0[.]0[.]1:(\d{1,5})/.exec(output) || /127[.]0[.]0[.]1:(\d{1,5})/.exec(output)
+  const port = Number(match?.[1] || 0)
+  return port > 0 && port <= 65535 ? port : 0
+}
 function parseViewport(value) {
   const match = /^(\d{2,5})x(\d{2,5})$/.exec(value)
   if (!match) fail(`Invalid --viewport ${value}; expected WIDTHxHEIGHT, for example 1280x900`)
@@ -121,8 +127,8 @@ async function openFirefoxWebDriver() {
   child.stderr.on('data', (chunk) => { output += chunk.toString() })
   let driverPort = 0
   for (let attempt = 0; attempt < 80; attempt += 1) {
-    const match = output.match(/127\.0\.0\.1:(\d+)/)
-    if (match) { driverPort = Number(match[1]); break }
+    driverPort = parseGeckodriverPort(output)
+    if (driverPort) break
     await delay(100)
   }
   if (!driverPort) { child.kill('SIGTERM'); fail(`Unable to start geckodriver: ${output}`) }
@@ -162,11 +168,14 @@ async function waitFor(page, expression, timeoutMs = 8000) {
   fail(`Timeout waiting for: ${expression}`)
 }
 async function assertBrowserState(page, args, seenRequests) {
-  await waitFor(page, args.role === 'admin' ? `document.body.innerText.includes('300.30') && document.body.innerText.includes('19.99')` : `document.body.innerText.includes('暂无收入权限') || document.body.innerText.includes('没有查看收入统计')`)
+  await waitFor(page, args.role === 'admin' ? `document.body.innerText.includes('1 CNY') && document.body.innerText.includes('19.99 USD')` : `document.body.innerText.includes('暂无收入权限') || document.body.innerText.includes('没有查看收入统计')`)
   if (args.role === 'user' && seenRequests.some((path) => path.startsWith('/api/admin/revenue/stats'))) fail('Non-admin user path fetched /api/admin/revenue/stats')
-  const checks = await evaluate(page, `(() => { const text = document.body.innerText; const size = { viewport: Math.max(document.documentElement.clientWidth, window.innerWidth || 0), scrollWidth: Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth || 0) }; return { cny: text.includes('300.30'), usd: text.includes('19.99'), outsideRangeExcluded: !text.includes('999.99'), pipeline: ['submitted', 'rejected', 'credit_failed'].every((status) => text.includes(status)) || ['待审核', '已拒绝', '发放失败'].every((status) => text.includes(status)), maskedUsers: text.includes('user_0101') && text.includes('user_0202'), leak: /admin@example\\.com|user@example\\.com|payment_reference|redeem_code|proof_image|admin_note|reject_reason|sub2api_|idempotency_key|x-api-key|qa-admin-key/.test(text), overflow: size.scrollWidth > size.viewport } })()`)
+  const checks = await evaluate(page, `(() => { const text = document.body.innerText; const size = { viewport: Math.max(document.documentElement.clientWidth, window.innerWidth || 0), scrollWidth: Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth || 0) }; const paymentLink = document.querySelector('#paymentDeskLink')?.href || ''; const paymentUrl = new URL(paymentLink); return { cny: text.includes('1 CNY'), usd: text.includes('19.99 USD'), splitFixture: text.includes('支付 1 CNY 到账 10 USD'), paymentLink: paymentUrl.pathname === '/payments' && paymentUrl.searchParams.get('token') === 'admin-token' && paymentUrl.searchParams.get('theme') === 'light' && paymentUrl.searchParams.get('lang') === 'zh' && paymentUrl.searchParams.get('ui_mode') === 'embedded', outsideRangeExcluded: !text.includes('999.99'), pipeline: ['submitted', 'rejected', 'credit_failed'].every((status) => text.includes(status)) || ['待审核', '已拒绝', '发放失败'].every((status) => text.includes(status)), maskedUsers: text.includes('user_0101') && text.includes('user_0202'), leak: /admin@example\\.com|user@example\\.com|payment_reference|redeem_code|proof_image|admin_note|reject_reason|sub2api_|idempotency_key|x-api-key|qa-admin-key/.test(text), overflow: size.scrollWidth > size.viewport } })()`)
+  const paymentChecks = await evaluate(page, `(() => { const text = document.body.innerText; const paymentSections = [document.querySelector('#revenueCurrencyTabs'), document.querySelector('#revenueTrend'), document.querySelector('#revenueTopPlans'), document.querySelector('#revenueTopUsers')].map((el) => el?.innerText || '').join(' '); const pipelineText = document.querySelector('#revenuePipeline')?.innerText || ''; return { copy: text.includes('付款收入') && text.includes('用户付款收入') && text.includes('笔用户付款'), values: paymentSections.includes('1 CNY') && paymentSections.includes('19.99 USD') && !paymentSections.includes('109.99 USD') && !text.includes('已到账收入'), pipelineValues: pipelineText.includes('88.88 CNY') && pipelineText.includes('9.99 USD') && pipelineText.includes('66.66 CNY') && !pipelineText.includes('188.88 CNY') && !pipelineText.includes('166.66 CNY') } })()`)
   if (args.role === 'admin') {
-    const failures = ['cny', 'usd', 'outsideRangeExcluded', 'pipeline', 'maskedUsers'].filter((key) => checks[key] !== true)
+    const paymentFailures = ['copy', 'values', 'pipelineValues'].filter((key) => paymentChecks[key] !== true)
+    if (paymentFailures.length) fail(`Admin payment-basis assertions failed: ${paymentFailures.join(', ')}`)
+    const failures = ['cny', 'usd', 'splitFixture', 'paymentLink', 'outsideRangeExcluded', 'pipeline', 'maskedUsers'].filter((key) => checks[key] !== true)
     if (failures.length) fail(`Admin fixture assertions failed: ${failures.join(', ')}`)
   }
   if (checks.leak) fail('Revenue page exposed raw email or internal fields')

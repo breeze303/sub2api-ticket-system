@@ -99,6 +99,18 @@ function money(amount, currency) {
   return formatMoney(amount, currency || state.filters.currency || 'CNY')
 }
 
+function paymentAmount(item) {
+  return item.payment_amount ?? item.credited_amount
+}
+
+function paymentCount(item) {
+  return item.payment_count ?? item.credited_count
+}
+
+function averagePaymentAmount(item) {
+  return item.average_payment_amount ?? item.average_credited_amount
+}
+
 function badge(status) {
   const danger = status === 'rejected' || status === 'credit_failed'
   const type = danger ? 'danger' : status === 'credited' ? 'credited' : 'answered'
@@ -144,19 +156,19 @@ function renderCurrencies() {
   const currencies = Array.isArray(state.stats?.currencies) ? state.stats.currencies : []
   const cards = currencies.length ? currencies.map((item) => `
     <article class="summary-card">
-      <span>${escapeHTML(item.currency)} 已到账收入</span>
-      <strong>${escapeHTML(money(item.credited_amount, item.currency))}</strong>
-      <span>${Number(item.credited_count || 0)} 笔 · 均值 ${escapeHTML(money(item.average_credited_amount, item.currency))}</span>
+      <span>${escapeHTML(item.currency)} 付款收入</span>
+      <strong>${escapeHTML(money(paymentAmount(item), item.currency))}</strong>
+      <span>${Number(paymentCount(item) || 0)} 笔用户付款 · 均值 ${escapeHTML(money(averagePaymentAmount(item), item.currency))}</span>
     </article>
-  `).join('') : '<div class="empty-state compact-empty"><div><h3>暂无已到账收入</h3><p>当前筛选范围没有 credited 订单。</p></div></div>'
-  replacePanel(els.revenueCurrencyTabs, '货币维度', '按币种展示已到账收入，不合并不同货币。', `<div class="summary-grid">${cards}</div>`)
+  `).join('') : '<div class="empty-state compact-empty"><div><h3>暂无付款收入</h3><p>当前筛选范围没有已到账的用户付款订单。</p></div></div>'
+  replacePanel(els.revenueCurrencyTabs, '货币维度', '按币种展示用户付款收入，不合并不同货币。', `<div class="summary-grid">${cards}</div>`)
 }
 
 function renderPipeline() {
   const rows = Array.isArray(state.stats?.pipeline_snapshot) ? state.stats.pipeline_snapshot : []
   const body = rows.length ? `<div class="admin-recharge-list">${rows.map((item) => `
     <div class="admin-recharge-row">
-      <span><strong>${badge(item.status)}</strong><small>${Number(item.count || 0)} 笔 · ${(item.amounts || []).map((sum) => money(sum.amount, sum.currency)).join(' / ') || '0'}</small></span>
+      <span><strong>${badge(item.status)}</strong><small>${Number(item.count || 0)} 笔 · ${(item.amounts || []).map((sum) => money(sum.payment_amount ?? sum.amount, sum.currency)).join(' / ') || '0'}</small></span>
     </div>
   `).join('')}</div>` : empty('暂无管道数据', '提交、拒绝和发放失败等状态会显示在这里。')
   replacePanel(els.revenuePipeline, '收入管道', '仅在管道中展示 submitted / rejected / credit_failed 等流转状态。', body)
@@ -164,25 +176,25 @@ function renderPipeline() {
 
 function renderTrend() {
   const rows = Array.isArray(state.stats?.daily_series) ? state.stats.daily_series : []
-  const max = Math.max(1, ...rows.map((item) => Number(item.credited_amount) || 0))
+  const max = Math.max(1, ...rows.map((item) => Number(paymentAmount(item)) || 0))
   const body = rows.length ? `<div class="admin-recharge-list">${rows.map((item) => {
-    const percent = Math.round(((Number(item.credited_amount) || 0) / max) * 100)
+    const percent = Math.round(((Number(paymentAmount(item)) || 0) / max) * 100)
     return `
     <div class="admin-recharge-row" style="--trend-percent: ${percent}">
-      <span><strong>${escapeHTML(item.date)} · ${escapeHTML(item.currency)}</strong><small>${escapeHTML(money(item.credited_amount, item.currency))} · ${Number(item.credited_count || 0)} 笔</small></span>
+      <span><strong>${escapeHTML(item.date)} · ${escapeHTML(item.currency)}</strong><small>${escapeHTML(money(paymentAmount(item), item.currency))} · ${Number(paymentCount(item) || 0)} 笔用户付款</small></span>
       <span class="badge credited">${percent}%</span>
     </div>
-  `}).join('')}</div>` : empty('暂无趋势数据', '周期内没有已到账订单。')
-  replacePanel(els.revenueTrend, '收入趋势', '按天展示 credited 收入，条目比例基于当前筛选峰值。', body)
+  `}).join('')}</div>` : empty('暂无趋势数据', '周期内没有已到账的用户付款订单。')
+  replacePanel(els.revenueTrend, '收入趋势', '按天展示用户付款收入，条目比例基于当前筛选峰值。', body)
 }
 
 function renderRanked(panel, title, hint, items, labelKey) {
   const body = items.length ? `<div class="admin-recharge-list">${items.map((item, index) => `
     <div class="admin-recharge-row">
-      <span><strong>${index + 1}. ${escapeHTML(item[labelKey] || '-')}</strong><small>${escapeHTML(item.currency)} · ${Number(item.credited_count || 0)} 笔</small></span>
-      <span class="badge credited">${escapeHTML(money(item.credited_amount, item.currency))}</span>
+      <span><strong>${index + 1}. ${escapeHTML(item[labelKey] || '-')}</strong><small>${escapeHTML(item.currency)} · ${Number(paymentCount(item) || 0)} 笔用户付款</small></span>
+      <span class="badge credited">${escapeHTML(money(paymentAmount(item), item.currency))}</span>
     </div>
-  `).join('')}</div>` : empty('暂无排行数据', '当前筛选范围没有可排行的已到账订单。')
+  `).join('')}</div>` : empty('暂无排行数据', '当前筛选范围没有可排行的用户付款订单。')
   replacePanel(panel, title, hint, body)
 }
 
@@ -194,7 +206,7 @@ function renderStats() {
   renderCurrencies()
   renderPipeline()
   renderTrend()
-  renderRanked(els.revenueTopPlans, 'Top 套餐', '按套餐和币种统计已到账收入。', Array.isArray(state.stats?.top_plans) ? state.stats.top_plans : [], 'plan_title')
+  renderRanked(els.revenueTopPlans, 'Top 套餐', '按套餐和币种统计用户付款收入。', Array.isArray(state.stats?.top_plans) ? state.stats.top_plans : [], 'plan_title')
   renderRanked(els.revenueTopUsers, 'Top 用户', '仅展示后端返回的脱敏用户标识。', Array.isArray(state.stats?.top_users) ? state.stats.top_users : [], 'masked_user_id')
 }
 
