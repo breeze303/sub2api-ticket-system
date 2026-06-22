@@ -26,6 +26,7 @@ http://127.0.0.1:8787
 HOST=127.0.0.1
 PORT=8787
 SUB2API_BASE_URL=https://你的-sub2api后端API域名
+PUBLIC_BASE_PATH=
 SUB2API_ADMIN_API_KEY=admin_xxx_change_me
 MANUAL_RECHARGE_ENABLED=true
 MANUAL_RECHARGE_QR_IMAGE_MAX_BYTES=5242880
@@ -33,10 +34,38 @@ MANUAL_RECHARGE_PROOF_IMAGE_MAX_BYTES=5242880
 ```
 
 - `SUB2API_BASE_URL` 只填写 sub2api 后端 API 根地址，不要填写本工单系统域名
+- `PUBLIC_BASE_PATH` 默认为空字符串，表示传统根路径部署，页面入口继续使用 `/tickets`、`/payments`、`/revenue`
+- 如果你要把工单系统挂在 `https://api.zipimg.cn/ticket-system` 这类单前缀路径下，必须设置 `PUBLIC_BASE_PATH=/ticket-system`
 - `SUB2API_ADMIN_API_KEY` 只供后端调用 sub2api 管理接口，必须使用占位值替换为你自己的真实值，不能暴露到浏览器
 - `MANUAL_RECHARGE_ENABLED=true` 表示启用固定面额二维码充值能力
 - `MANUAL_RECHARGE_QR_IMAGE_MAX_BYTES` 用于限制管理员上传的收款二维码图片大小
 - `MANUAL_RECHARGE_PROOF_IMAGE_MAX_BYTES` 用于限制用户上传的支付凭证图片大小
+
+## Lucky 单前缀部署
+
+推荐把 sub2api 主站和工单系统都挂在 `https://api.zipimg.cn` 这一套域名下，然后给工单系统单独保留 `/ticket-system` 前缀。
+
+推荐环境变量示例：
+
+```bash
+SUB2API_BASE_URL=https://api.zipimg.cn
+PUBLIC_BASE_PATH=/ticket-system
+SUB2API_ADMIN_API_KEY=admin_xxx_change_me
+```
+
+- `SUB2API_BASE_URL` 仍然是 `https://api.zipimg.cn`，它指向 Sub2API 自身，不能改成 Lucky 给工单系统做的反向代理地址
+- `PUBLIC_BASE_PATH=/ticket-system` 后，Node 应用收到的上游请求路径也必须还是 `/ticket-system/...`，例如 `/ticket-system/tickets`、`/ticket-system/api/session`
+- Lucky 的推荐规则是把 `https://api.zipimg.cn/ticket-system/*` 转发到工单系统服务，同时保留上游请求里的 `/ticket-system` 前缀，不要在 Lucky 上剥掉这一段
+- 如果 Lucky 当前会剥离前缀，推荐做法是先关闭剥离，再使用上面的单前缀规则
+- 只有在你确认公网浏览器实际请求仍然全部保持在 `/ticket-system` 下时，才可以考虑保留 Lucky 的剥离行为并把 `PUBLIC_BASE_PATH` 留空，作为传统根路径兼容模式
+
+Sub2API 后台菜单 URL 需要按下面三个值填写：
+
+```text
+/ticket-system/tickets
+/ticket-system/payments
+/ticket-system/revenue
+```
 
 ## Docker Compose 部署
 
@@ -55,6 +84,7 @@ cp .env.example .env
 
 ```bash
 SUB2API_BASE_URL=https://你的-sub2api后端API域名
+PUBLIC_BASE_PATH=
 SUB2API_ADMIN_API_KEY=admin_xxx_change_me
 MANUAL_RECHARGE_ENABLED=true
 MANUAL_RECHARGE_QR_IMAGE_MAX_BYTES=5242880
@@ -63,6 +93,20 @@ PORT=8787
 ```
 
 不要把 `SUB2API_BASE_URL` 填成工单系统自己的访问域名或反代入口。这个变量只用于后端校验 token，会请求 `${SUB2API_BASE_URL}/api/v1/auth/me`。如果把它填成工单系统入口，例如工单系统本身的 `https://工单域名/`，认证请求会反代回工单系统自身并形成 `/api/v1/auth/me` 回环，页面会一直无法加载或最终显示连接失败。
+
+如果你通过 Lucky 把工单系统发布到 `https://api.zipimg.cn/ticket-system`，请把 `.env` 改成下面这样：
+
+```bash
+SUB2API_BASE_URL=https://api.zipimg.cn
+PUBLIC_BASE_PATH=/ticket-system
+SUB2API_ADMIN_API_KEY=admin_xxx_change_me
+MANUAL_RECHARGE_ENABLED=true
+MANUAL_RECHARGE_QR_IMAGE_MAX_BYTES=5242880
+MANUAL_RECHARGE_PROOF_IMAGE_MAX_BYTES=5242880
+PORT=8787
+```
+
+此时 Lucky 的推荐转发规则是接收 `https://api.zipimg.cn/ticket-system/*`，转发到工单系统服务时继续把 `/ticket-system/*` 原样带给 Node。不要一边设置 `PUBLIC_BASE_PATH=/ticket-system`，一边又让 Lucky 先把 `/ticket-system` 剥掉。
 
 如果要启用充值审核流，还要确认 `SUB2API_ADMIN_API_KEY` 已配置，否则管理员在 `/payments` 页面只能看到失败提示，无法完成 `approve` 或 `retry`。管理员收入统计仪表盘位于 `/revenue`，只有管理员会请求收入统计接口。
 
@@ -88,6 +132,8 @@ http://服务器IP:8787
 ```
 
 `/` 页面可作为部署连通性冒烟检查，并保持与工单页兼容。正式接入 iframe 时，工单入口请使用 `/tickets`，支付充值入口请使用 `/payments`，管理员收入统计入口请使用 `/revenue`。工单 API、充值 API、收入统计 API 与管理员能力都需要由 sub2api iframe 传入真实 token；后端会使用该 token 请求 `${SUB2API_BASE_URL}/api/v1/auth/me` 校验身份。
+
+如果采用 Lucky 单前缀部署，iframe 正式入口要改成 `/ticket-system/tickets`、`/ticket-system/payments`、`/ticket-system/revenue`。根路径 `/tickets`、`/payments`、`/revenue` 仍然保留给默认空 `PUBLIC_BASE_PATH` 的传统部署模式。
 
 查看运行日志：
 
@@ -146,41 +192,45 @@ data/tickets.sqlite
 
 这是三个分开的 iframe 页面，不要把支付充值或收入统计继续指向 `/`。
 
+如果你的工单系统通过 Lucky 挂在 `https://api.zipimg.cn/ticket-system`，下面所有 `页面 URL` 都要带上 `/ticket-system` 前缀，并保持 `SUB2API_BASE_URL=https://api.zipimg.cn` 不变。
+
 普通用户菜单建议：
 
 ```text
 菜单名称：工单系统
-页面 URL：https://你的工单系统域名/tickets
+页面 URL：https://你的工单系统域名/ticket-system/tickets
 可见角色：普通用户
 ```
 
 ```text
 菜单名称：支付充值
-页面 URL：https://你的工单系统域名/payments
+页面 URL：https://你的工单系统域名/ticket-system/payments
 可见角色：普通用户
 ```
 
-如果你的后台更偏运营文案，也可以把第二个普通用户菜单名称写成 `充值中心`，页面 URL 仍然必须是 `https://你的工单系统域名/payments`。
+如果你的后台更偏运营文案，也可以把第二个普通用户菜单名称写成 `充值中心`，页面 URL 仍然必须是 `https://你的工单系统域名/ticket-system/payments`。
 
 管理员菜单建议：
 
 ```text
 菜单名称：工单管理
-页面 URL：https://你的工单系统域名/tickets
+页面 URL：https://你的工单系统域名/ticket-system/tickets
 可见角色：管理员
 ```
 
 ```text
 菜单名称：充值管理
-页面 URL：https://你的工单系统域名/payments
+页面 URL：https://你的工单系统域名/ticket-system/payments
 可见角色：管理员
 ```
 
 ```text
 菜单名称：收入统计
-页面 URL：https://你的工单系统域名/revenue
+页面 URL：https://你的工单系统域名/ticket-system/revenue
 可见角色：管理员
 ```
+
+如果你没有使用 Lucky 单前缀，而是传统根路径部署，上面的 `页面 URL` 可以继续写成 `https://你的工单系统域名/tickets`、`https://你的工单系统域名/payments`、`https://你的工单系统域名/revenue`，对应默认空 `PUBLIC_BASE_PATH`。
 
 sub2api 会在 iframe URL 上附带 `token`，工单系统后端会用这个 token 请求：
 
