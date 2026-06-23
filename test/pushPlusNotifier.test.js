@@ -30,6 +30,7 @@ function rechargePayload(overrides = {}) {
       },
     },
     reviewUrl: '/payments',
+    sub2apiBaseUrl: 'https://api.sub2api.example',
     ...overrides,
   }
 }
@@ -152,6 +153,8 @@ test('pushplus notifier posts recharge review content without proof image data',
   assert.equal(requests[0].body.template, 'markdown')
   assert.match(requests[0].body.content, /recharge_order_123/)
   assert.match(requests[0].body.content, /pay-ref-001/)
+  assert.match(requests[0].body.content, /审核入口：https:\/\/api\.sub2api\.example\/payments/)
+  assert.doesNotMatch(requests[0].body.content, /Sub2API 地址：/)
   assert.doesNotMatch(requests[0].body.content, new RegExp(proofBase64))
   assert.doesNotMatch(JSON.stringify(logger.entries), new RegExp(pushPlusToken))
 })
@@ -210,6 +213,24 @@ test('pushplus content helper includes unique order information and omits proof 
   assert.match(content, /用户 ID：42/)
   assert.match(content, /基础套餐/)
   assert.match(content, /pay-ref-001/)
+  assert.match(content, /审核入口：https:\/\/api\.sub2api\.example\/payments/)
+  assert.doesNotMatch(content, /Sub2API 地址：/)
   assert.doesNotMatch(content, new RegExp(proofBase64))
   assert.doesNotMatch(content, /proof_image|content|data/)
+})
+
+test('pushplus content helper safely omits sub2api address when missing', () => {
+  const content = buildRechargeSubmittedPushPlusContent(rechargePayload({ sub2apiBaseUrl: '   ' }))
+  assert.doesNotMatch(content, /Sub2API 地址：/)
+  assert.match(content, /审核入口：\/payments/)
+})
+
+test('pushplus content helper joins review path with base url safely', () => {
+  const content = buildRechargeSubmittedPushPlusContent(rechargePayload({
+    reviewUrl: 'payments',
+    sub2apiBaseUrl: 'https://api.sub2api.example/',
+  }))
+
+  assert.match(content, /审核入口：https:\/\/api\.sub2api\.example\/payments/)
+  assert.doesNotMatch(content, /https:\/\/api\.sub2api\.example\/\/payments/)
 })

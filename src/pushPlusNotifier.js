@@ -65,6 +65,15 @@ function valueOrFallback(value) {
   return cleanString(value) || '未提供'
 }
 
+function joinUrl(baseUrl, path) {
+  const normalizedBaseUrl = cleanString(baseUrl)
+  const normalizedPath = cleanString(path)
+  if (!normalizedBaseUrl) return normalizedPath
+  if (!normalizedPath) return ''
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(normalizedPath)) return normalizedPath
+  return `${normalizedBaseUrl.replace(/\/+$/, '')}/${normalizedPath.replace(/^\/+/, '')}`
+}
+
 export function parsePushPlusConfig(env = process.env) {
   return {
     enabled: enabledFromEnv(env.PUSHPLUS_ENABLED),
@@ -92,12 +101,14 @@ export function buildRechargeSubmittedPushPlusContent(payload = {}) {
     `- 支付流水号：${valueOrFallback(order.payment_reference || payload.payment_reference)}`,
   ]
   const reviewUrl = cleanString(payload.reviewUrl || payload.review_url)
-  if (reviewUrl) lines.push(`- 审核入口：${reviewUrl}`)
+  const sub2apiBaseUrl = cleanString(payload.sub2apiBaseUrl || payload.sub2api_base_url)
+  const reviewEntryUrl = joinUrl(sub2apiBaseUrl, reviewUrl)
+  if (reviewEntryUrl) lines.push(`- 审核入口：${reviewEntryUrl}`)
   lines.push('', '请在后台审核该充值订单。')
   return lines.join('\n')
 }
 
-export function createPushPlusNotifier({ config = parsePushPlusConfig(), fetchImpl = fetch, logger = console } = {}) {
+export function createPushPlusNotifier({ config = parsePushPlusConfig(), sub2apiBaseUrl = '', fetchImpl = fetch, logger = console } = {}) {
   const pushPlusConfig = {
     ...parsePushPlusConfig({}),
     ...config,
@@ -106,6 +117,7 @@ export function createPushPlusNotifier({ config = parsePushPlusConfig(), fetchIm
     channel: cleanChoice(config.channel, SUPPORTED_CHANNELS, DEFAULT_CHANNEL),
     template: cleanChoice(config.template, SUPPORTED_TEMPLATES, DEFAULT_TEMPLATE),
   }
+  const configuredSub2apiBaseUrl = cleanString(sub2apiBaseUrl)
 
   return {
     async notifyRechargeSubmitted(payload = {}) {
@@ -129,7 +141,10 @@ export function createPushPlusNotifier({ config = parsePushPlusConfig(), fetchIm
       const body = {
         token: pushPlusConfig.token,
         title: buildRechargeSubmittedPushPlusTitle(payload),
-        content: buildRechargeSubmittedPushPlusContent(payload),
+        content: buildRechargeSubmittedPushPlusContent({
+          ...payload,
+          sub2apiBaseUrl: payload.sub2apiBaseUrl || payload.sub2api_base_url || configuredSub2apiBaseUrl,
+        }),
         template: pushPlusConfig.template,
         channel: pushPlusConfig.channel,
       }

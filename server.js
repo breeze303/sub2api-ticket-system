@@ -23,6 +23,7 @@ const sub2apiAdminClient = createSub2apiAdminClient({
 })
 const pushPlusNotifier = createPushPlusNotifier({
   config: pushPlusConfig,
+  sub2apiBaseUrl,
 })
 
 const store = new TicketStore(dbFile, {
