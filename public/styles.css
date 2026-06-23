@@ -106,7 +106,7 @@ h4 {
 .topbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 16px;
   padding: 20px 28px 10px;
 }
@@ -329,6 +329,15 @@ textarea:focus {
   background: var(--primary-strong);
 }
 
+.primary-btn.success {
+  border-color: var(--green);
+  background: var(--green);
+}
+
+.primary-btn.success:hover {
+  background: color-mix(in srgb, var(--green) 84%, var(--text));
+}
+
 .ghost-btn,
 .status-btn,
 .zoom-btn {
@@ -548,14 +557,15 @@ textarea:focus {
 }
 
 .recharge-plan-list {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-2);
+  min-width: 0;
 }
 
 .recharge-history-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   gap: var(--space-2);
   width: 100%;
@@ -590,18 +600,18 @@ textarea:focus {
 
 .recharge-plan {
   display: grid;
-  flex: 1 1 240px;
   align-items: stretch;
-  max-width: 320px;
-  min-width: 220px;
-  min-height: 44px;
-  border: 1px solid var(--line);
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--line));
   border-radius: var(--radius-sm);
-  background: var(--panel);
+  background: color-mix(in srgb, var(--primary) 8%, var(--panel));
   color: var(--text);
   cursor: pointer;
-  padding: 6px var(--space-2);
+  padding: var(--space-2);
   text-align: left;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease, background 0.16s ease;
 }
 
 .recharge-plan:hover,
@@ -612,8 +622,14 @@ textarea:focus {
   background: color-mix(in srgb, var(--primary) 8%, var(--panel));
 }
 
+.recharge-plan:hover {
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--primary) 14%, transparent);
+  transform: translateY(-1px);
+}
+
 .recharge-plan.active {
-  box-shadow: inset 3px 0 0 var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 64%, var(--line));
+  box-shadow: inset 3px 0 0 var(--primary), 0 0 0 3px var(--focus-ring);
 }
 
 .recharge-plan-head,
@@ -633,7 +649,19 @@ textarea:focus {
   align-items: flex-start;
   flex-direction: column;
   justify-content: flex-start;
-  gap: var(--space-2);
+  gap: var(--space-1);
+}
+
+.recharge-plan-label,
+.recharge-plan-action {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.recharge-plan-action {
+  color: var(--primary);
 }
 
 .split-amount-form-row {
@@ -641,43 +669,6 @@ textarea:focus {
   border-radius: var(--radius-sm);
   background: var(--panel);
   padding: var(--space-2);
-}
-
-.split-amount-chips {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-  width: 100%;
-  min-width: 0;
-}
-
-.split-amount-chip {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--panel-2);
-  padding: var(--space-2);
-}
-
-.split-amount-chip.credit {
-  border-color: color-mix(in srgb, var(--green) 34%, var(--line));
-  background: color-mix(in srgb, var(--green) 7%, var(--panel));
-}
-
-.split-amount-chip small {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 800;
-  line-height: 1;
-}
-
-.split-amount-chip strong {
-  color: var(--text);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
 }
 
 .recharge-plan strong,
@@ -690,8 +681,9 @@ textarea:focus {
 
 .recharge-plan-amount {
   color: var(--text);
-  font-size: 14px;
-  line-height: 1.2;
+  font-size: clamp(18px, 4.6vw, 24px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
 }
 
 .recharge-plan-title {
@@ -734,6 +726,44 @@ textarea:focus {
   border-radius: var(--radius-sm);
   background: var(--panel-2);
   padding: var(--space-3);
+}
+
+.recharge-amount-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.recharge-amount-card {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--line));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--primary) 8%, var(--panel));
+  padding: var(--space-3);
+}
+
+.recharge-amount-card.credit {
+  border-color: color-mix(in srgb, var(--green) 34%, var(--line));
+  background: color-mix(in srgb, var(--green) 8%, var(--panel));
+}
+
+.recharge-amount-card span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.recharge-amount-card strong {
+  min-width: 0;
+  color: var(--text);
+  font-size: clamp(20px, 5vw, 28px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
 }
 
 .recharge-summary h3 {
@@ -832,14 +862,29 @@ textarea:focus {
 }
 
 .admin-recharge-shell,
+.admin-recharge-toolbar,
+.admin-recharge-primary-actions,
 .admin-recharge-tabs {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
 }
 
+.admin-recharge-toolbar {
+  grid-template-columns: repeat(3, max-content);
+  align-items: center;
+  justify-content: start;
+  gap: var(--space-2);
+}
+
+.admin-recharge-primary-actions {
+  grid-template-columns: repeat(2, max-content);
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .admin-recharge-tabs {
-  grid-template-columns: repeat(2, minmax(120px, max-content));
+  grid-template-columns: minmax(120px, max-content);
   align-items: center;
   justify-content: start;
   gap: var(--space-2);
@@ -857,6 +902,7 @@ textarea:focus {
 }
 
 .admin-recharge-column,
+.admin-order-controls,
 .admin-recharge-form,
 .admin-recharge-list,
 .admin-recharge-order-row,
@@ -873,6 +919,16 @@ textarea:focus {
   border-radius: var(--radius-sm);
   background: var(--panel-2);
   padding: var(--space-3);
+}
+
+.admin-order-controls-toggle-row {
+  display: flex;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+.admin-order-controls {
+  min-width: 0;
 }
 
 .admin-section-head,
@@ -926,7 +982,7 @@ textarea:focus {
 }
 
 .admin-recharge-order-row {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   gap: var(--space-2);
 }
@@ -959,24 +1015,35 @@ textarea:focus {
   padding: var(--space-3);
 }
 
+.auto-grow-textarea {
+  min-height: 40px;
+  overflow: hidden;
+  resize: none;
+}
+
 .admin-recharge-meta {
   grid-template-columns: 76px minmax(0, 1fr);
 }
 
+.proof-image-box,
 .admin-proof-box {
   display: grid;
   place-items: center;
-  overflow: hidden;
+  width: 100%;
+  overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--panel-2);
   padding: var(--space-3);
 }
 
+.proof-image-box img,
 .admin-proof-box img {
   display: block;
-  max-width: min(100%, 360px);
-  max-height: 360px;
+  width: auto;
+  height: auto;
+  max-width: min(100%, 720px);
+  max-height: min(70vh, 720px);
   border-radius: var(--radius-sm);
   object-fit: contain;
 }
@@ -1275,6 +1342,11 @@ textarea:focus {
 
 .badge.open {
   background: color-mix(in srgb, var(--amber) 15%, transparent);
+  color: var(--amber);
+}
+
+.badge.warning {
+  background: color-mix(in srgb, var(--amber) 22%, transparent);
   color: var(--amber);
 }
 
@@ -1953,6 +2025,7 @@ textarea:focus {
   .recharge-stack,
   .admin-recharge-tools,
   .admin-recharge-column,
+  .admin-order-controls,
   .selected-context-stack {
     gap: var(--space-2);
     padding: var(--space-2);
@@ -1970,10 +2043,16 @@ textarea:focus {
   }
 
   .recharge-plan {
-    flex: 1 1 100%;
-    max-width: none;
-    min-width: 0;
-    padding: var(--space-1) var(--space-2);
+    padding: var(--space-2);
+  }
+
+  .recharge-plan-label,
+  .recharge-plan-action {
+    font-size: 11px;
+  }
+
+  .recharge-plan-amount {
+    font-size: clamp(16px, 4.4vw, 20px);
   }
 
   .tickets-panel {
@@ -1988,6 +2067,7 @@ textarea:focus {
 
   .form-grid,
   .split-amount-form-row,
+  .recharge-amount-cards,
   .filter-bar,
   .summary-grid,
   .filter-actions {
@@ -2044,19 +2124,27 @@ textarea:focus {
     height: 50px;
   }
 
-  .admin-recharge-tabs {
+  .admin-recharge-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-recharge-primary-actions {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-recharge-tabs {
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
   }
 
-  .admin-recharge-tab {
+  .admin-recharge-tab,
+  #revenueStatsLink {
     width: 100%;
     min-height: 38px;
     padding-right: var(--space-2);
     padding-left: var(--space-2);
   }
 
-  .admin-recharge-order-row,
   .recharge-history-item {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: stretch;
@@ -2070,6 +2158,9 @@ textarea:focus {
   }
 
   .admin-recharge-shell,
+  .admin-recharge-toolbar,
+  .admin-recharge-primary-actions,
+  .admin-order-controls,
   .admin-recharge-form,
   .admin-recharge-list,
   .admin-recharge-filters {
@@ -2163,20 +2254,10 @@ textarea:focus {
     padding: var(--space-2) var(--space-3);
   }
 
-  .recharge-plan {
-    flex-basis: 100%;
-    min-width: 0;
-  }
-
-  .split-amount-chips {
-    grid-template-columns: 1fr;
-  }
-
   .recharge-qr-highlight {
     padding: var(--space-3);
   }
 
-  .admin-recharge-order-row,
   .recharge-history-item {
     grid-template-columns: minmax(0, 1fr) minmax(44px, auto);
   }

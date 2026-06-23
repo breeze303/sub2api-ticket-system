@@ -24,20 +24,27 @@ const state = {
   selectedPlan: null,
   selectedPlanId: '',
   proofImage: null,
+  proofSubmitting: false,
   adminPlans: [],
   adminOrders: [],
   selectedAdminPlan: null,
   selectedAdminOrder: null,
-  adminView: 'plans',
+  adminView: 'orders',
+  adminOrdersControlsOpen: false,
   adminQrImage: null,
   adminFilters: {
     status: 'all',
     q: '',
   },
+  eventsSource: null,
+  refreshInterval: null,
+  refreshing: false,
+  liveUpdatesCleanupBound: false,
 }
 
+const refreshIntervalMs = 8000
+
 const els = {
-  refreshBtn: document.querySelector('#refreshBtn'),
   themeToggle: document.querySelector('#themeToggle'),
   sessionPill: document.querySelector('#sessionPill'),
   mainShell: document.querySelector('#mainShell'),
@@ -59,15 +66,15 @@ const revenueForwardedParams = new Set([
 ])
 
 const statusLabels = {
-  awaiting_proof: 'awaiting_proof / 待提交凭证',
-  submitted: 'submitted / 待审核',
-  approved: 'approved / 已审核',
-  crediting: 'crediting / 发放中',
-  credited: 'credited / 已到账',
-  rejected: 'rejected / 已拒绝',
-  credit_failed: 'credit_failed / 发放失败',
-  cancelled: 'cancelled / 已取消',
-  expired: 'expired / 已过期',
+  awaiting_proof: '待提交凭证',
+  submitted: '待审核',
+  approved: '已审核',
+  crediting: '发放中',
+  credited: '已到账',
+  rejected: '已拒绝',
+  credit_failed: '发放失败',
+  cancelled: '已取消',
+  expired: '已过期',
 }
 
 const eventLabels = {
@@ -127,16 +134,6 @@ function splitAmountSummary(item) {
   return `支付 ${amounts.payment} · 到账 ${amounts.credit}`
 }
 
-function splitAmountChips(item) {
-  const amounts = splitAmountPair(item)
-  return `
-    <span class="split-amount-chips">
-      <span class="split-amount-chip"><small>支付</small><strong>${escapeHTML(amounts.payment)}</strong></span>
-      <span class="split-amount-chip credit"><small>到账</small><strong>${escapeHTML(amounts.credit)}</strong></span>
-    </span>
-  `
-}
-
 function planQrUrl(planId) {
   return apiUrl(`/api/recharge/plans/${planId}/qr`)
 }
@@ -152,7 +149,8 @@ function revenueUrl(search = window.location.search) {
 function badgeClass(status) {
   if (status === 'credited') return 'credited'
   if (status === 'rejected' || status === 'credit_failed' || status === 'expired') return 'danger'
-  if (status === 'submitted' || status === 'approved' || status === 'crediting') return 'answered'
+  if (status === 'submitted') return 'warning'
+  if (status === 'approved' || status === 'crediting') return 'answered'
   return 'open'
 }
 
@@ -202,7 +200,6 @@ function renderUserPayment() {
             <h3>固定面额充值</h3>
             <p>只能选择管理员配置的固定二维码方案，不支持自定义金额。</p>
           </div>
-          <button class="ghost-btn compact" id="refreshUserRechargeBtn" type="button">刷新历史</button>
         </div>
         ${renderPlanList()}
       </section>
@@ -218,22 +215,23 @@ function renderUserPayment() {
   `
 }
 
-function renderPlanList() {
-  if (!state.plans.length) {
-    return '<div class="empty-state compact-empty"><div><span class="empty-icon">¥</span><h3>暂无可用面额</h3><p>请联系管理员启用充值二维码方案。</p></div></div>'
-  }
-  return `
-    <div class="recharge-plan-list">
-      ${state.plans.map((plan) => `
-        <button class="recharge-plan ${String(plan.id) === String(state.selectedPlanId) ? 'active' : ''}" type="button" data-plan-id="${escapeHTML(plan.id)}">
-          <span class="recharge-plan-head">
-            ${splitAmountChips(plan)}
-            <span class="recharge-plan-title">${escapeHTML(plan.title)}</span>
-          </span>
-            <p>${escapeHTML(plan.instructions || '付款后请提交付款截图。')}</p>
-        </button>
-      `).join('')}
-    </div>
+ function renderPlanList() {
+   if (!state.plans.length) {
+     return '<div class="empty-state compact-empty"><div><span class="empty-icon">¥</span><h3>暂无可用面额</h3><p>请联系管理员启用充值二维码方案。</p></div></div>'
+   }
+   return `
+     <div class="recharge-plan-list">
+       ${state.plans.map((plan) => `
+         <button class="recharge-plan ${String(plan.id) === String(state.selectedPlanId) ? 'active' : ''}" type="button" data-plan-id="${escapeHTML(plan.id)}">
+           <span class="recharge-plan-head">
+            <span class="recharge-plan-label">充值面额</span>
+            <strong class="recharge-plan-amount">${escapeHTML(money(planPaymentAmount(plan), planPaymentCurrency(plan)))}</strong>
+            <span class="recharge-plan-action">点击选择</span>
+           </span>
+             <p>${escapeHTML(plan.instructions || '付款后请提交付款截图。')}</p>
+         </button>
+       `).join('')}
+     </div>
   `
 }
 
@@ -249,26 +247,23 @@ function renderUserEmpty() {
   `
 }
 
-function renderSelectedPlan(plan) {
-  return `
-    <section class="recharge-selected">
-      <div class="recharge-order-head">
-        <div>
-          <h4>当前方案</h4>
-          <strong>${escapeHTML(plan.title)}</strong>
+ function renderSelectedPlan(plan) {
+   return `
+     <section class="recharge-selected">
+      <div class="recharge-amount-cards">
+        <div class="recharge-amount-card payment">
+          <span>用户付款</span>
+          <strong>${escapeHTML(money(planPaymentAmount(plan), planPaymentCurrency(plan)))}</strong>
         </div>
-        <span class="badge open">待付款</span>
+        <div class="recharge-amount-card credit">
+          <span>实际到账</span>
+          <strong>${escapeHTML(money(planCreditAmount(plan), planCreditCurrency(plan)))}</strong>
+        </div>
       </div>
-      <dl class="recharge-order-meta">
-        <dt>方案</dt><dd>${escapeHTML(plan.title)}</dd>
-        <dt>用户付款</dt><dd>${escapeHTML(money(planPaymentAmount(plan), planPaymentCurrency(plan)))}</dd>
-        <dt>实际到账</dt><dd>${escapeHTML(money(planCreditAmount(plan), planCreditCurrency(plan)))}</dd>
-        <dt>订单</dt><dd>提交凭证时创建</dd>
-      </dl>
-      <div class="recharge-qr-wrap recharge-qr-highlight">
-        <img class="recharge-qr" alt="充值收款二维码" src="${escapeHTML(planQrUrl(plan.id))}">
-      </div>
-      ${renderProofForm()}
+       <div class="recharge-qr-wrap recharge-qr-highlight">
+         <img class="recharge-qr" alt="充值收款二维码" src="${escapeHTML(planQrUrl(plan.id))}">
+       </div>
+       ${renderProofForm()}
     </section>
   `
 }
@@ -299,17 +294,19 @@ function renderSelectedOrder(order) {
 }
 
 function renderProofForm() {
+  const submitText = state.proofSubmitting ? '提交中...' : '提交付款凭证'
+  const submitDisabled = state.proofSubmitting ? 'disabled aria-busy="true"' : ''
   return `
     <form class="recharge-form" id="rechargeProofForm" novalidate>
       <label class="recharge-file">
         付款截图（仅 1 张）
-        <input id="rechargeProofInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" required>
+        <input id="rechargeProofInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" ${state.proofSubmitting ? 'disabled' : ''} required>
         <small>支持 PNG/JPEG/WebP/GIF，最多 ${escapeHTML(formatBytes(maxImageSize))}。</small>
       </label>
       <div id="rechargeProofPreview" class="recharge-proof-preview hidden"></div>
       <div class="recharge-preview-row">
         <p class="muted-copy">系统会自动生成交易流水，只需上传付款截图并确认金额一致。</p>
-        <button class="primary-btn" id="submitRechargeBtn" type="submit">提交付款凭证</button>
+        <button class="primary-btn" id="submitRechargeBtn" type="submit" ${submitDisabled}>${submitText}</button>
       </div>
     </form>
   `
@@ -325,7 +322,7 @@ function renderSubmittedProof(order) {
       </div>
       <p class="muted-copy">付款流水号：${escapeHTML(paymentReference(order))}</p>
       ${order.reject_reason ? `<p class="inline-error">拒绝原因：${escapeHTML(order.reject_reason)}</p>` : ''}
-      ${image ? `<div class="admin-proof-box"><img src="${escapeHTML(apiUrl(image.url))}" alt="付款凭证截图"></div>` : '<p class="muted-copy">暂无付款截图。</p>'}
+      ${image ? `<div class="proof-image-box admin-proof-box"><img src="${escapeHTML(apiUrl(image.url))}" alt="付款凭证截图"></div>` : '<p class="muted-copy">暂无付款截图。</p>'}
     </div>
   `
 }
@@ -349,7 +346,6 @@ function renderOrderHistory() {
             </span>
               <p>${escapeHTML(formatDate(order.updated_at))} · ${escapeHTML(paymentReference(order))}</p>
           </button>
-          <button class="status-btn danger compact recharge-delete-action" type="button" data-delete-order-id="${escapeHTML(order.id)}">删除</button>
         </div>
       `).join('')}
     </div>
@@ -363,9 +359,16 @@ function renderAdminPayment() {
   const isPlanView = state.adminView === 'plans'
   els.adminRechargeTools.innerHTML = `
     <div class="admin-recharge-shell">
-      <div class="admin-recharge-tabs" role="tablist" aria-label="充值管理视图">
-        <button class="ghost-btn compact admin-recharge-tab ${isPlanView ? 'active' : ''}" type="button" role="tab" aria-selected="${isPlanView}" data-admin-view="plans">二维码方案</button>
-        <button class="ghost-btn compact admin-recharge-tab ${!isPlanView ? 'active' : ''}" type="button" role="tab" aria-selected="${!isPlanView}" data-admin-view="orders">订单管理</button>
+      <div class="admin-recharge-toolbar">
+        <div class="admin-recharge-primary-actions">
+          <div class="admin-recharge-tabs" role="tablist" aria-label="充值管理视图">
+            <button class="ghost-btn compact admin-recharge-tab ${!isPlanView ? 'active' : ''}" type="button" role="tab" aria-selected="${!isPlanView}" data-admin-view="orders">订单管理</button>
+          </div>
+          <a class="ghost-btn compact" href="${escapeHTML(revenueUrl())}" id="revenueStatsLink">查看收入统计</a>
+        </div>
+        <div class="admin-recharge-tabs" role="tablist" aria-label="二维码方案视图">
+          <button class="ghost-btn compact admin-recharge-tab ${isPlanView ? 'active' : ''}" type="button" role="tab" aria-selected="${isPlanView}" data-admin-view="plans">二维码方案</button>
+        </div>
       </div>
       ${isPlanView ? renderAdminPlansView() : renderAdminOrdersView()}
     </div>
@@ -389,16 +392,23 @@ function renderAdminPlansView() {
 }
 
 function renderAdminOrdersView() {
+  const controlsOpen = state.adminOrdersControlsOpen
   return `
     <section class="admin-recharge-column">
+      <div class="admin-order-controls-toggle-row">
+        <button class="ghost-btn compact" id="toggleAdminOrderControlsBtn" type="button" aria-expanded="${controlsOpen}" aria-controls="adminOrderControlsPanel">
+          ${controlsOpen ? '收起订单筛选' : '展开订单筛选'}
+        </button>
+      </div>
+      <div class="admin-order-controls ${controlsOpen ? '' : 'hidden'}" id="adminOrderControlsPanel" aria-hidden="${!controlsOpen}">
         <div class="admin-section-head">
           <div>
             <h3>订单管理</h3>
             <p>查看付款凭证、处理发放并删除无效订单。</p>
           </div>
-          <button class="ghost-btn compact" id="refreshAdminRechargeBtn" type="button">刷新订单</button>
         </div>
-      ${renderAdminFilters()}
+        ${renderAdminFilters()}
+      </div>
       ${renderAdminOrderList()}
       ${state.selectedAdminOrder ? '' : renderAdminOrderEmpty()}
     </section>
@@ -513,11 +523,10 @@ function renderAdminOrderList() {
           <button class="admin-recharge-row ${state.selectedAdminOrder?.id === order.id ? 'active' : ''}" type="button" data-admin-order-id="${escapeHTML(order.id)}">
             <span>
               <strong>${escapeHTML(order.plan_title)} · ${escapeHTML(splitAmountSummary(order))}</strong>
-              <small>${escapeHTML(order.user_name || order.user_email || order.user_id)} · ${escapeHTML(paymentReference(order))}</small>
+              <small>${escapeHTML(order.user_name || order.user_email || order.user_id)} · ${escapeHTML(formatDate(order.updated_at))}</small>
             </span>
             ${statusBadge(order.status)}
           </button>
-          <button class="status-btn danger compact admin-delete-action" type="button" data-admin-delete-order-id="${escapeHTML(order.id)}">删除</button>
         </div>
         ${state.selectedAdminOrder?.id === order.id ? renderAdminOrderDetail(state.selectedAdminOrder) : ''}
       `).join('')}
@@ -549,19 +558,19 @@ function renderAdminOrderDetail(order) {
         <dt>创建</dt><dd>${escapeHTML(formatDate(order.created_at))}</dd>
         <dt>更新</dt><dd>${escapeHTML(formatDate(order.updated_at))}</dd>
       </dl>
-      ${order.proof_image ? `<div class="admin-proof-box"><img src="${escapeHTML(apiUrl(order.proof_image.url))}" alt="付款凭证截图"></div>` : '<p class="muted-copy">暂无付款凭证截图。</p>'}
+      ${order.proof_image ? `<div class="proof-image-box admin-proof-box"><img src="${escapeHTML(apiUrl(order.proof_image.url))}" alt="付款凭证截图"></div>` : '<p class="muted-copy">暂无付款凭证截图。</p>'}
       ${order.sub2api_error ? `<div class="inline-error">Sub2API 发放错误：${escapeHTML(order.sub2api_error)}</div>` : ''}
       ${order.reject_reason ? `<div class="inline-error">拒绝原因：${escapeHTML(order.reject_reason)}</div>` : ''}
       <label>
         审核备注
-        <textarea id="adminRechargeReviewNote" placeholder="审核通过或重试发放时记录备注"></textarea>
+        <textarea class="auto-grow-textarea" id="adminRechargeReviewNote" rows="1" placeholder="审核通过或重试发放时记录备注"></textarea>
       </label>
       <label>
         拒绝原因
-        <textarea id="adminRechargeRejectReason" placeholder="拒绝时必须填写原因"></textarea>
+        <textarea class="auto-grow-textarea" id="adminRechargeRejectReason" rows="1" placeholder="拒绝时必须填写原因"></textarea>
       </label>
       <div class="admin-action-row">
-        <button class="primary-btn" id="approveRechargeOrderBtn" type="button" ${order.status === 'submitted' ? '' : 'disabled'}>审核通过并发放</button>
+        <button class="primary-btn success" id="approveRechargeOrderBtn" type="button" ${order.status === 'submitted' ? '' : 'disabled'}>审核通过</button>
         <button class="status-btn danger" id="rejectRechargeOrderBtn" type="button" ${['submitted', 'approved', 'credit_failed'].includes(order.status) ? '' : 'disabled'}>拒绝订单</button>
         <button class="status-btn" id="retryRechargeOrderBtn" type="button" ${order.status === 'credit_failed' ? '' : 'disabled'}>重试发放</button>
         <button class="status-btn danger" id="deleteAdminRechargeOrderBtn" type="button">删除订单</button>
@@ -580,8 +589,19 @@ function renderAdminOrderDetail(order) {
   `
 }
 
+function resizeTextarea(textarea) {
+  textarea.style.height = 'auto'
+  textarea.style.height = `${textarea.scrollHeight}px`
+}
+
+function bindAutoGrowTextareas() {
+  document.querySelectorAll('.auto-grow-textarea').forEach((textarea) => {
+    resizeTextarea(textarea)
+    textarea.addEventListener('input', () => resizeTextarea(textarea))
+  })
+}
+
 function bindDynamicEvents() {
-  document.querySelector('#refreshUserRechargeBtn')?.addEventListener('click', () => refreshUserData())
   document.querySelectorAll('[data-delete-order-id]').forEach((button) => {
     button.addEventListener('click', (event) => deleteUserOrder(event, button.dataset.deleteOrderId))
   })
@@ -610,13 +630,14 @@ function bindDynamicEvents() {
   document.querySelectorAll('[data-admin-delete-order-id]').forEach((button) => {
     button.addEventListener('click', (event) => deleteAdminOrder(event, button.dataset.adminDeleteOrderId))
   })
-  document.querySelector('#refreshAdminRechargeBtn')?.addEventListener('click', () => refreshAdminData())
+  document.querySelector('#toggleAdminOrderControlsBtn')?.addEventListener('click', toggleAdminOrderControls)
   document.querySelector('#applyAdminRechargeFiltersBtn')?.addEventListener('click', applyAdminFilters)
   document.querySelector('#clearAdminRechargeFiltersBtn')?.addEventListener('click', clearAdminFilters)
   document.querySelector('#approveRechargeOrderBtn')?.addEventListener('click', approveSelectedOrder)
   document.querySelector('#rejectRechargeOrderBtn')?.addEventListener('click', rejectSelectedOrder)
   document.querySelector('#retryRechargeOrderBtn')?.addEventListener('click', retrySelectedOrder)
   document.querySelector('#deleteAdminRechargeOrderBtn')?.addEventListener('click', (event) => deleteAdminOrder(event, state.selectedAdminOrder?.id))
+  bindAutoGrowTextareas()
 }
 
 function renderAll() {
@@ -683,6 +704,17 @@ async function refreshAdminData() {
 async function refreshEverything() {
   await refreshUserData()
   await refreshAdminData()
+}
+
+async function refreshCurrentData() {
+  if (state.refreshing) return
+  state.refreshing = true
+  try {
+    const refresh = state.session?.is_admin ? refreshAdminData : refreshUserData
+    await refresh()
+  } finally {
+    state.refreshing = false
+  }
 }
 
 function selectPlan(planId) {
@@ -765,11 +797,14 @@ async function handleProofSelected(event) {
 
 async function submitProof(event) {
   event.preventDefault()
+  if (state.proofSubmitting) return
   if (!state.selectedOrder && !state.selectedPlan) return
   if (!state.proofImage) {
     toast('请上传付款截图')
     return
   }
+  state.proofSubmitting = true
+  renderAll()
   try {
     let order = state.selectedOrder
     if (!order) {
@@ -788,9 +823,12 @@ async function submitProof(event) {
     state.selectedPlan = null
     state.selectedPlanId = result.order.plan_id || state.selectedPlanId
     state.proofImage = null
+    state.proofSubmitting = false
     toast('付款凭证已提交，等待管理员审核')
     await refreshUserData()
   } catch (error) {
+    state.proofSubmitting = false
+    renderAll()
     toast(error.message)
   }
 }
@@ -804,6 +842,11 @@ function resetAdminPlanForm() {
 function setAdminView(view) {
   if (view !== 'plans' && view !== 'orders') return
   state.adminView = view
+  renderAll()
+}
+
+function toggleAdminOrderControls() {
+  state.adminOrdersControlsOpen = !state.adminOrdersControlsOpen
   renderAll()
 }
 
@@ -1001,22 +1044,50 @@ async function retrySelectedOrder() {
 }
 
 function connectEvents() {
+  if (state.eventsSource) return
   const source = new EventSource(apiUrl('/api/events'))
-  const refresh = () => refreshEverything().catch(() => {})
-  source.addEventListener('recharge_event', refresh)
+  source.addEventListener('recharge_event', () => {
+    refreshCurrentData().catch((error) => console.warn('recharge auto-refresh failed', error))
+  })
   source.addEventListener('error', () => {})
+  state.eventsSource = source
+}
+
+function startRefreshPolling() {
+  if (state.refreshInterval) return
+  state.refreshInterval = window.setInterval(() => {
+    refreshCurrentData().catch((error) => console.warn('recharge polling refresh failed', error))
+  }, refreshIntervalMs)
+}
+
+function closeLiveUpdates() {
+  if (state.eventsSource) {
+    state.eventsSource.close()
+    state.eventsSource = null
+  }
+  if (state.refreshInterval) {
+    window.clearInterval(state.refreshInterval)
+    state.refreshInterval = null
+  }
+}
+
+function bindLiveUpdatesCleanup() {
+  if (state.liveUpdatesCleanupBound) return
+  window.addEventListener('beforeunload', closeLiveUpdates, { once: true })
+  state.liveUpdatesCleanupBound = true
 }
 
 async function init() {
   applyInitialTheme()
   renderThemeToggle(els.themeToggle)
   els.themeToggle?.addEventListener('click', () => toggleTheme(els.themeToggle))
-  els.refreshBtn?.addEventListener('click', () => refreshEverything().catch((error) => toast(error.message)))
   try {
     state.session = await loadSession()
     renderSession()
     await refreshEverything()
     connectEvents()
+    startRefreshPolling()
+    bindLiveUpdatesCleanup()
   } catch (error) {
     els.rechargeContent.innerHTML = `
       <div class="detail-placeholder error">
