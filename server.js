@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { TicketStore } from './src/ticketStore.js'
 import { createTicketServer } from './src/ticketServer.js'
 import { createSub2apiAdminClient, parseRechargeConfig } from './src/sub2apiAdminClient.js'
+import { createPushPlusNotifier, parsePushPlusConfig } from './src/pushPlusNotifier.js'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const publicDir = resolve(__dirname, 'public')
@@ -14,10 +15,14 @@ const host = process.env.HOST || '127.0.0.1'
 const sub2apiBaseUrl = process.env.SUB2API_BASE_URL || ''
 const publicBasePath = process.env.PUBLIC_BASE_PATH || ''
 const rechargeConfig = parseRechargeConfig(process.env)
+const pushPlusConfig = parsePushPlusConfig(process.env)
 const sub2apiAdminClient = createSub2apiAdminClient({
   baseURL: sub2apiBaseUrl,
   adminApiKey: rechargeConfig.adminApiKey,
   creditEndpoint: rechargeConfig.creditEndpoint,
+})
+const pushPlusNotifier = createPushPlusNotifier({
+  config: pushPlusConfig,
 })
 
 const store = new TicketStore(dbFile, {
@@ -31,6 +36,8 @@ const server = createTicketServer({
   publicBasePath,
   rechargeConfig,
   sub2apiAdminClient,
+  pushPlusConfig,
+  pushPlusNotifier,
 })
 
 server.listen(port, host, () => {

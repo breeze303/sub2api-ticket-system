@@ -540,6 +540,31 @@ function buildRechargeCreditNotes(order, note = '') {
   return cleanNote ? `工单充值 ${order.id} ${cleanNote}` : `工单充值 ${order.id}`
 }
 
+function buildRechargeReviewUrl(publicBasePath) {
+  return `${publicBasePath || ''}/payments`
+}
+
+function notifyRechargeProofSubmitted(context, order, actor) {
+  if (order.status !== 'submitted' || !context.pushPlusNotifier?.notifyRechargeSubmitted) return
+  const payload = {
+    order,
+    actor: publicActor({ id: actor.id, name: actor.name, email: actor.email, role: actor.role }, context.secretValues),
+    reviewUrl: buildRechargeReviewUrl(context.publicBasePath),
+  }
+  Promise.resolve()
+    .then(() => context.pushPlusNotifier.notifyRechargeSubmitted(payload))
+    .then((result) => {
+      if (result?.ok === false) {
+        context.logger.warn?.('PushPlus recharge notification failed', redactSecrets(result, context.secretValues))
+      }
+    })
+    .catch((error) => {
+      context.logger.warn?.('PushPlus recharge notification failed', {
+        message: redactSecrets(error?.message || 'PushPlus 通知失败', context.secretValues),
+      })
+    })
+}
+
 async function creditRechargeOrder(context, actor, orderId, { approve = false, note = '' } = {}) {
   const { store } = context
   let currentResult = store.getRechargeOrder(actor, orderId)
@@ -965,6 +990,7 @@ async function handleApi(req, res, reqUrl, context) {
         user_id: result.order.user_id,
         status: result.order.status,
       }, actor))
+      notifyRechargeProofSubmitted(context, result.order, actor)
       sendJSON(res, 200, publicRechargeOrderResult(result))
       return
     }
@@ -1125,13 +1151,18 @@ export function createHandler(options) {
     sub2apiBaseUrl: options.sub2apiBaseUrl,
     rechargeConfig: options.rechargeConfig || {},
     sub2apiAdminClient: options.sub2apiAdminClient || null,
+    pushPlusNotifier: options.pushPlusNotifier || null,
+    logger: options.logger || console,
     fetchImpl: options.fetchImpl || fetch,
     revenueStatsNow: options.revenueStatsNow,
     publicBasePath,
     sseSubscribers,
     secretValues: [
       options.rechargeConfig?.adminApiKey,
+      options.pushPlusConfig?.token,
+      options.pushPlusToken,
       process.env.SUB2API_ADMIN_API_KEY,
+      process.env.PUSHPLUS_TOKEN,
     ].filter(Boolean),
     publishTicketEvent(event) {
       for (const subscriber of sseSubscribers) {

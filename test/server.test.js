@@ -189,7 +189,13 @@ function buildHarnessWithFetch(fetchImpl, options = {}) {
   return { store, handler }
 }
 
-function buildRechargeAdminHarness({ adminClient = null, fetchImpl = buildFetch() } = {}) {
+function buildRechargeAdminHarness({
+  adminClient = null,
+  fetchImpl = buildFetch(),
+  pushPlusNotifier = null,
+  pushPlusToken = '',
+  logger = console,
+} = {}) {
   return buildHarnessWithFetch(fetchImpl, {
     rechargeConfig: {
       adminApiKey: 'test-admin-key',
@@ -197,6 +203,9 @@ function buildRechargeAdminHarness({ adminClient = null, fetchImpl = buildFetch(
       qrImageMaxBytes: 2 * 1024 * 1024,
     },
     sub2apiAdminClient: adminClient,
+    pushPlusNotifier,
+    pushPlusToken,
+    logger,
   })
 }
 
@@ -205,6 +214,12 @@ function invoke(handler, options) {
     const req = new MockReq(options)
     const res = new MockRes(resolve)
     handler(req, res)
+  })
+}
+
+function nextTick() {
+  return new Promise((resolve) => {
+    setImmediate(resolve)
   })
 }
 
@@ -1980,6 +1995,212 @@ test('recharge proof api requires exactly one screenshot and auto-generates paym
   })
   assert.equal(spoofedFields.statusCode, 400)
   assert.equal(jsonResponse(spoofedFields).error, '付款凭证只能提交截图和可选流水号')
+  store.close()
+})
+
+test('recharge proof api notifies once after submitted proof without changing response', async () => {
+  const notifications = []
+  const loggerWarnings = []
+  const pushPlusNotifier = {
+    async notifyRechargeSubmitted(payload) {
+      notifications.push(payload)
+      if (notifications.length === 1) return { ok: true, skipped: false, shortCode: 'accepted' }
+      return { ok: false, skipped: false, shortCode: 'pushplus_rejected', message: 'PushPlus rejected' }
+    },
+  }
+  const { store, handler } = buildHarnessWithFetch(buildFetch(), {
+    publicBasePath: '/iframe/tickets',
+    pushPlusNotifier,
+    logger: {
+      warn(message, details) {
+        loggerWarnings.push({ message, details })
+      },
+    },
+  })
+  const createdPlan = await invoke(handler, {
+    method: 'POST',
+    url: '/api/admin/recharge/plans?token=admin-token',
+    body: JSON.stringify({
+      title: '固定 30 元',
+      amount: 30,
+      currency: 'CNY',
+      enabled: true,
+      sort_order: 10,
+      qr_image: imagePayload(),
+    }),
+  })
+  const planId = jsonResponse(createdPlan).plan.id
+  const createdOrder = await invoke(handler, {
+    method: 'POST',
+    url: '/api/recharge/orders?token=user-token',
+    body: JSON.stringify({ plan_id: planId }),
+  })
+  const order = jsonResponse(createdOrder).order
+  assert.equal(notifications.length, 0)
+
+  const submitted = await invoke(handler, {
+    method: 'POST',
+    url: `/api/recharge/orders/${order.id}/proof?token=user-token`,
+    body: JSON.stringify({
+      payment_reference: 'pay-notify-001',
+      proof_image: imagePayload({ name: 'proof.png' }),
+    }),
+  })
+
+  assert.equal(submitted.statusCode, 200)
+  const submittedOrder = jsonResponse(submitted).order
+  assert.equal(submittedOrder.status, 'submitted')
+  assert.equal(notifications.length, 1)
+  assert.equal(notifications[0].order.id, order.id)
+  assert.equal(notifications[0].order.status, 'submitted')
+  assert.equal(notifications[0].order.payment_reference, 'pay-notify-001')
+  assert.equal(notifications[0].actor.id, '1')
+  assert.equal(notifications[0].reviewUrl, '/iframe/tickets/payments')
+  assert.equal(notifications[0].reviewUrl.includes('token='), false)
+  assert.equal(notifications[0].reviewUrl.includes('admin-token'), false)
+  const secondOrder = jsonResponse(await invoke(handler, {
+    method: 'POST',
+    url: '/api/recharge/orders?token=user-token',
+    body: JSON.stringify({ plan_id: planId }),
+  })).order
+  const rejectedResult = await invoke(handler, {
+    method: 'POST',
+    url: `/api/recharge/orders/${secondOrder.id}/proof?token=user-token`,
+    body: JSON.stringify({ proof_image: imagePayload() }),
+  })
+  assert.equal(rejectedResult.statusCode, 200)
+  assert.equal(jsonResponse(rejectedResult).order.status, 'submitted')
+  await nextTick()
+  assert.equal(notifications.length, 2)
+  assert.equal(loggerWarnings.length, 1)
+  assert.equal(loggerWarnings[0].details.shortCode, 'pushplus_rejected')
+  store.close()
+})
+
+test('recharge proof api ignores notifier failures and skips invalid duplicate unauthorized states', async () => {
+  const notifications = []
+  const loggerWarnings = []
+  const pushPlusNotifier = {
+    async notifyRechargeSubmitted(payload) {
+      notifications.push(payload)
+      throw new Error('push failed with pushplus-secret-token')
+    },
+  }
+  const { store, handler } = buildHarnessWithFetch(buildFetch(), {
+    pushPlusNotifier,
+    pushPlusToken: 'pushplus-secret-token',
+    logger: {
+      warn(message, details) {
+        loggerWarnings.push({ message, details })
+      },
+    },
+  })
+  const createdPlan = await invoke(handler, {
+    method: 'POST',
+    url: '/api/admin/recharge/plans?token=admin-token',
+    body: JSON.stringify({
+      title: '固定 60 元',
+      amount: 60,
+      currency: 'CNY',
+      enabled: true,
+      sort_order: 10,
+      qr_image: imagePayload(),
+    }),
+  })
+  const planId = jsonResponse(createdPlan).plan.id
+  const createdOrder = await invoke(handler, {
+    method: 'POST',
+    url: '/api/recharge/orders?token=user-token',
+    body: JSON.stringify({ plan_id: planId }),
+  })
+  const orderId = jsonResponse(createdOrder).order.id
+
+  const invalidProof = await invoke(handler, {
+    method: 'POST',
+    url: `/api/recharge/orders/${orderId}/proof?token=user-token`,
+    body: JSON.stringify({ proof_image: imagePayload({ data: 'not base64!' }) }),
+  })
+  assert.equal(invalidProof.statusCode, 400)
+  assert.equal(notifications.length, 0)
+
+  const unauthorizedProof = await invoke(handler, {
+    method: 'POST',
+    url: `/api/recharge/orders/${orderId}/proof?token=other-token`,
+    body: JSON.stringify({ proof_image: imagePayload() }),
+  })
+  assert.equal(unauthorizedProof.statusCode, 404)
+  assert.equal(notifications.length, 0)
+
+  const submitted = await invoke(handler, {
+    method: 'POST',
+    url: `/api/recharge/orders/${orderId}/proof?token=user-token`,
+    body: JSON.stringify({
+      payment_reference: 'pay-failing-notifier',
+      proof_image: imagePayload(),
+    }),
+  })
+  assert.equal(submitted.statusCode, 200)
+  assert.equal(jsonResponse(submitted).order.status, 'submitted')
+  assert.equal(JSON.stringify(jsonResponse(submitted)).includes('pushplus-secret-token'), false)
+  assert.equal(notifications.length, 1)
+  await nextTick()
+  assert.equal(loggerWarnings.length, 1)
+  assert.equal(JSON.stringify(loggerWarnings).includes('pushplus-secret-token'), false)
+
+  const duplicate = await invoke(handler, {
+    method: 'POST',
+    url: `/api/recharge/orders/${orderId}/proof?token=user-token`,
+    body: JSON.stringify({ proof_image: imagePayload() }),
+  })
+  assert.equal(duplicate.statusCode, 400)
+  assert.equal(notifications.length, 1)
+
+  const adminClient = {
+    async createAndRedeemBalance(input) {
+      return { redeem_code: { id: 'redeem-notify-skip', code: `ticket_recharge_${input.orderId}` } }
+    },
+  }
+  const approvedHarness = buildRechargeAdminHarness({
+    adminClient,
+    pushPlusNotifier,
+    pushPlusToken: 'pushplus-secret-token',
+    logger: {
+      warn(message, details) {
+        loggerWarnings.push({ message, details })
+      },
+    },
+  })
+  const approvedOrder = await createRechargeOrderWithProof(approvedHarness.handler, {
+    paymentReference: 'pay-approval-skip',
+  })
+  assert.equal(notifications.length, 2)
+  const approved = await invoke(approvedHarness.handler, {
+    method: 'POST',
+    url: `/api/admin/recharge/orders/${approvedOrder.order.id}/approve?token=admin-token`,
+    body: JSON.stringify({ note: 'ok' }),
+  })
+  assert.equal(approved.statusCode, 200)
+  assert.equal(notifications.length, 2)
+  const rejectedOrder = await createRechargeOrderWithProof(approvedHarness.handler, {
+    paymentReference: 'pay-reject-skip',
+  })
+  assert.equal(notifications.length, 3)
+  const rejected = await invoke(approvedHarness.handler, {
+    method: 'POST',
+    url: `/api/admin/recharge/orders/${rejectedOrder.order.id}/reject?token=admin-token`,
+    body: JSON.stringify({ reason: 'not paid' }),
+  })
+  assert.equal(rejected.statusCode, 200)
+  assert.equal(notifications.length, 3)
+  const retryCredit = await invoke(approvedHarness.handler, {
+    method: 'POST',
+    url: `/api/admin/recharge/orders/${rejectedOrder.order.id}/retry-credit?token=admin-token`,
+    body: JSON.stringify({ note: 'retry' }),
+  })
+  assert.equal(retryCredit.statusCode, 400)
+  assert.equal(notifications.length, 3)
+  assert.equal(JSON.stringify(loggerWarnings).includes('pushplus-secret-token'), false)
+  approvedHarness.store.close()
   store.close()
 })
 
