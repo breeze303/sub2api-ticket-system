@@ -31,6 +31,11 @@ SUB2API_ADMIN_API_KEY=admin_xxx_change_me
 MANUAL_RECHARGE_ENABLED=true
 MANUAL_RECHARGE_QR_IMAGE_MAX_BYTES=5242880
 MANUAL_RECHARGE_PROOF_IMAGE_MAX_BYTES=5242880
+PUSHPLUS_ENABLED=false
+PUSHPLUS_TOKEN=pushplus_xxx_change_me
+PUSHPLUS_TOPIC=
+PUSHPLUS_CHANNEL=wechat
+PUSHPLUS_TEMPLATE=markdown
 ```
 
 - `SUB2API_BASE_URL` 只填写 sub2api 后端 API 根地址，不要填写本工单系统域名
@@ -40,6 +45,11 @@ MANUAL_RECHARGE_PROOF_IMAGE_MAX_BYTES=5242880
 - `MANUAL_RECHARGE_ENABLED=true` 表示启用固定面额二维码充值能力
 - `MANUAL_RECHARGE_QR_IMAGE_MAX_BYTES` 用于限制管理员上传的收款二维码图片大小
 - `MANUAL_RECHARGE_PROOF_IMAGE_MAX_BYTES` 用于限制用户上传的支付凭证图片大小
+- `PUSHPLUS_ENABLED=true` 后，用户在 `/payments` 页面提交支付凭证并把订单状态写成 `submitted` 时，会异步调用 PushPlus 的 `/send` 接口通知审核人
+- `PUSHPLUS_TOKEN` 必须替换成你自己的 PushPlus token；如果留空，即使 `PUSHPLUS_ENABLED=true`，系统也会直接跳过通知，不会阻塞用户提交凭证
+- `PUSHPLUS_TOPIC` 默认留空，表示一对一推送给 token 所属账号自己；只有你明确配置 topic 时，才会按 PushPlus 主题组投递
+- `PUSHPLUS_CHANNEL` 当前默认 `wechat`，可选值以 PushPlus 支持的通道为准；填错时后端会回退到 `wechat`
+- `PUSHPLUS_TEMPLATE` 当前默认 `markdown`，可选值以 PushPlus 支持的模板为准；填错时后端会回退到 `markdown`
 
 ## Lucky 单前缀部署
 
@@ -51,6 +61,11 @@ MANUAL_RECHARGE_PROOF_IMAGE_MAX_BYTES=5242880
 SUB2API_BASE_URL=https://api.zipimg.cn
 PUBLIC_BASE_PATH=/ticket-system
 SUB2API_ADMIN_API_KEY=admin_xxx_change_me
+PUSHPLUS_ENABLED=false
+PUSHPLUS_TOKEN=pushplus_xxx_change_me
+PUSHPLUS_TOPIC=
+PUSHPLUS_CHANNEL=wechat
+PUSHPLUS_TEMPLATE=markdown
 ```
 
 - `SUB2API_BASE_URL` 仍然是 `https://api.zipimg.cn`，它指向 Sub2API 自身，不能改成 Lucky 给工单系统做的反向代理地址
@@ -89,6 +104,11 @@ SUB2API_ADMIN_API_KEY=admin_xxx_change_me
 MANUAL_RECHARGE_ENABLED=true
 MANUAL_RECHARGE_QR_IMAGE_MAX_BYTES=5242880
 MANUAL_RECHARGE_PROOF_IMAGE_MAX_BYTES=5242880
+PUSHPLUS_ENABLED=false
+PUSHPLUS_TOKEN=pushplus_xxx_change_me
+PUSHPLUS_TOPIC=
+PUSHPLUS_CHANNEL=wechat
+PUSHPLUS_TEMPLATE=markdown
 PORT=8787
 ```
 
@@ -103,6 +123,11 @@ SUB2API_ADMIN_API_KEY=admin_xxx_change_me
 MANUAL_RECHARGE_ENABLED=true
 MANUAL_RECHARGE_QR_IMAGE_MAX_BYTES=5242880
 MANUAL_RECHARGE_PROOF_IMAGE_MAX_BYTES=5242880
+PUSHPLUS_ENABLED=false
+PUSHPLUS_TOKEN=pushplus_xxx_change_me
+PUSHPLUS_TOPIC=
+PUSHPLUS_CHANNEL=wechat
+PUSHPLUS_TEMPLATE=markdown
 PORT=8787
 ```
 
@@ -278,6 +303,62 @@ ${SUB2API_BASE_URL}/api/v1/auth/me
 - 用户提交凭证时只上传一张付款截图；系统会自动生成交易流水（自动生成交易流水 / system-generated transaction reference）
 - 运维文档、演示环境、截图示例都只放占位图，不要放生产收款码、生产支付账号或生产订单号
 - 如果用户没有上传付款截图，前端会阻止提交
+
+## PushPlus 通知说明
+
+### 启用步骤
+
+1. 先在 PushPlus 后台拿到自己的 token，确认账号已完成 PushPlus 要求的可用性校验。
+2. 在 `.env` 或部署环境里设置 `PUSHPLUS_ENABLED=true`。
+3. 把 `PUSHPLUS_TOKEN` 替换成真实 token，其他变量按需保留默认值或覆盖。
+4. 重启服务。
+
+最小可用示例：
+
+```bash
+PUSHPLUS_ENABLED=true
+PUSHPLUS_TOKEN=pushplus_xxx_change_me
+PUSHPLUS_CHANNEL=wechat
+PUSHPLUS_TEMPLATE=markdown
+```
+
+如果你要把通知发到 PushPlus 主题组，而不是默认发给 token 所属账号自己，再额外配置：
+
+```bash
+PUSHPLUS_TOPIC=你的_topic_id
+```
+
+### 当前触发时机
+
+- 只有用户在 `/payments` 页面成功提交支付凭证，订单状态真正进入 `submitted` 后，后端才会发送一次 PushPlus 通知
+- 创建订单、重复提交凭证、无效图片、跨用户越权访问、管理员 approve、reject、retry，都不会触发新的 PushPlus 提交通知
+- 通知内容会带上订单 ID、用户 ID、用户名、套餐、付款金额、支付流水号，以及管理员审核入口
+- 审核入口使用站内 review link，例如根路径部署时通常是 `/payments`，单前缀部署时通常是 `/ticket-system/payments`
+- 这个 review link 不会自动拼接 iframe token，也不会把管理员 token 放进 PushPlus 文本里
+
+### 投递方式
+
+- 默认行为是调用 PushPlus `/send`，不传 `topic`、也不传 `to`，所以是 token 归属账号的一对一自收通知
+- 只有配置了 `PUSHPLUS_TOPIC` 时，请求体才会附带 `topic`，用于主题组投递
+- 当前实现固定发送 `title`、`content`、`channel`、`template`，没有额外做用户维度路由
+
+### 成功与失败语义
+
+- 只有 PushPlus 返回业务码 `code = 200` 时，系统才把这次调用视为已被 PushPlus 接收
+- 常见失败码包括 `900`、`903`、`905`
+- `900` 可理解为账号或频率受限，常见于当天或分钟级额度打满
+- `903` 表示 token 无效或填写错误
+- `905` 表示账号未完成 PushPlus 要求的校验，当前账号不能正常发送
+- PushPlus 常见限制是每天最多 200 条、每分钟最多 5 条，超限后通常会落到 `900` 一类失败
+- 当前服务不会因为 PushPlus 失败而回滚用户的 `submitted` 状态，也不会把失败结果返回给用户页面
+- 当前服务也不会因为 `900` 或限流自动暂停、退避、补发、排队，运维需要自己观察日志并处理额度或账号状态
+
+### 空值与异常处理
+
+- `PUSHPLUS_ENABLED=false` 时，系统直接跳过通知
+- `PUSHPLUS_ENABLED=true` 但 `PUSHPLUS_TOKEN` 为空时，系统同样跳过通知，用户提交凭证仍然成功
+- 如果 PushPlus 返回非 200 业务码、HTTP 错误、网络异常、JSON 异常，后端只记警告日志，不阻塞支付凭证提交流程
+- 日志会尽量做 token 脱敏，不把 `PUSHPLUS_TOKEN` 原样写进返回体或警告信息
 
 ### 管理员审核动作
 
