@@ -36,13 +36,7 @@ const state = {
     status: 'all',
     q: '',
   },
-  eventsSource: null,
-  refreshInterval: null,
-  refreshing: false,
-  liveUpdatesCleanupBound: false,
 }
-
-const refreshIntervalMs = 8000
 
 const els = {
   themeToggle: document.querySelector('#themeToggle'),
@@ -706,17 +700,6 @@ async function refreshEverything() {
   await refreshAdminData()
 }
 
-async function refreshCurrentData() {
-  if (state.refreshing) return
-  state.refreshing = true
-  try {
-    const refresh = state.session?.is_admin ? refreshAdminData : refreshUserData
-    await refresh()
-  } finally {
-    state.refreshing = false
-  }
-}
-
 function selectPlan(planId) {
   if (String(state.selectedPlanId) === String(planId) && state.selectedPlan) {
     state.selectedPlanId = ''
@@ -1043,40 +1026,6 @@ async function retrySelectedOrder() {
   }
 }
 
-function connectEvents() {
-  if (state.eventsSource) return
-  const source = new EventSource(apiUrl('/api/events'))
-  source.addEventListener('recharge_event', () => {
-    refreshCurrentData().catch((error) => console.warn('recharge auto-refresh failed', error))
-  })
-  source.addEventListener('error', () => {})
-  state.eventsSource = source
-}
-
-function startRefreshPolling() {
-  if (state.refreshInterval) return
-  state.refreshInterval = window.setInterval(() => {
-    refreshCurrentData().catch((error) => console.warn('recharge polling refresh failed', error))
-  }, refreshIntervalMs)
-}
-
-function closeLiveUpdates() {
-  if (state.eventsSource) {
-    state.eventsSource.close()
-    state.eventsSource = null
-  }
-  if (state.refreshInterval) {
-    window.clearInterval(state.refreshInterval)
-    state.refreshInterval = null
-  }
-}
-
-function bindLiveUpdatesCleanup() {
-  if (state.liveUpdatesCleanupBound) return
-  window.addEventListener('beforeunload', closeLiveUpdates, { once: true })
-  state.liveUpdatesCleanupBound = true
-}
-
 async function init() {
   applyInitialTheme()
   renderThemeToggle(els.themeToggle)
@@ -1085,9 +1034,6 @@ async function init() {
     state.session = await loadSession()
     renderSession()
     await refreshEverything()
-    connectEvents()
-    startRefreshPolling()
-    bindLiveUpdatesCleanup()
   } catch (error) {
     els.rechargeContent.innerHTML = `
       <div class="detail-placeholder error">
