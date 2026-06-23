@@ -228,17 +228,17 @@ function assertTicketShell(html) {
 }
 
 function assertTicketEntrypoint(html) {
-  assert.match(html, /<script src="\/?tickets\.js" type="module"><\/script>/)
+  assert.match(html, /<script src="(?:\/)?(?:tickets\/)?tickets\.js" type="module"><\/script>/)
   assert.doesNotMatch(html, /<script src="\/?app\.js" type="module"><\/script>/)
 }
 
 function assertPaymentShell(html) {
   assert.match(html, /<title>支付\/充值系统<\/title>/)
-  assert.match(html, /<script src="\/?payments\.js" type="module"><\/script>/)
+  assert.match(html, /<script src="(?:\/)?(?:payments\/)?payments\.js" type="module"><\/script>/)
   assert.match(html, /id="rechargePanel"/)
   assert.match(html, /id="rechargeContent"/)
   assert.match(html, /支付\/充值系统/)
-  assert.match(html, /充值管理/)
+  assert.doesNotMatch(html, /管理固定面额方案并审核用户付款凭证。/)
   assert.doesNotMatch(html, /<script src="\/?app\.js" type="module"><\/script>/)
   assert.doesNotMatch(html, /id="ticketBoard"/)
   assert.doesNotMatch(html, /id="ticketForm"/)
@@ -248,7 +248,7 @@ function assertPaymentShell(html) {
 
 function assertRevenueShell(html) {
   assert.match(html, /<title>收入统计<\/title>/)
-  assert.match(html, /<script src="\/?revenue\.js" type="module"><\/script>/)
+  assert.match(html, /<script src="(?:\/)?(?:revenue\/)?revenue\.js" type="module"><\/script>/)
   assert.match(html, /id="revenueContent"/)
   assert.match(html, /id="revenuePipeline"/)
   assert.match(html, /收入总览|收入管道|Top 用户/)
@@ -602,6 +602,37 @@ test('base path static routes strip prefix on segment boundaries', async () => {
   assertTicketShell(boundary.body)
   assert.notEqual(boundary.body, payments.body)
   store.close()
+})
+
+test('page-scoped static asset routes serve real files for prefixed proxy paths', async () => {
+  const root = buildHarness()
+  const prefixed = buildHarnessWithBasePath('/ticket-system')
+
+  const cases = [
+    { rootUrl: '/tickets/styles.css', prefixedUrl: '/ticket-system/tickets/styles.css', contentType: 'text/css; charset=utf-8', bodyPattern: /--color-bg|body\s*\{/ },
+    { rootUrl: '/tickets/tickets.js', prefixedUrl: '/ticket-system/tickets/tickets.js', contentType: 'text/javascript; charset=utf-8', bodyPattern: /from '\.\/shared\.js'|loadSession/ },
+    { rootUrl: '/tickets/shared.js', prefixedUrl: '/ticket-system/tickets/shared.js', contentType: 'text/javascript; charset=utf-8', bodyPattern: /export function apiUrl/ },
+    { rootUrl: '/payments/payments.js', prefixedUrl: '/ticket-system/payments/payments.js', contentType: 'text/javascript; charset=utf-8', bodyPattern: /renderUserPayment|refreshEverything/ },
+    { rootUrl: '/revenue/revenue.js', prefixedUrl: '/ticket-system/revenue/revenue.js', contentType: 'text/javascript; charset=utf-8', bodyPattern: /refreshStats|revenuePipeline/ },
+  ]
+
+  for (const item of cases) {
+    const rootAsset = await invokeStatic(root.handler, { url: item.rootUrl })
+    const prefixedAsset = await invokeStatic(prefixed.handler, { url: item.prefixedUrl })
+
+    assert.equal(rootAsset.statusCode, 200)
+    assert.equal(rootAsset.headers['Content-Type'], item.contentType)
+    assert.match(rootAsset.body, item.bodyPattern)
+    assert.doesNotMatch(rootAsset.body, /<html/i)
+
+    assert.equal(prefixedAsset.statusCode, 200)
+    assert.equal(prefixedAsset.headers['Content-Type'], item.contentType)
+    assert.equal(prefixedAsset.body, rootAsset.body)
+    assert.doesNotMatch(prefixedAsset.body, /<html/i)
+  }
+
+  root.store.close()
+  prefixed.store.close()
 })
 
 test('base path exact public prefix redirects to tickets and preserves query', async () => {
@@ -2615,6 +2646,10 @@ test('SSE requires auth and streams scoped ticket mutation events', async () => 
   const { req: adminReq, res: adminEvents } = await connectSse(handler, { url: '/api/events?token=admin-token' })
   assert.equal(ownerEvents.statusCode, 200)
   assert.match(ownerEvents.headers['Content-Type'], /^text\/event-stream/)
+   assert.equal(ownerEvents.headers['Cache-Control'], 'no-cache, no-transform')
+   assert.equal(ownerEvents.headers['X-Accel-Buffering'], 'no')
+   assert.match(ownerEvents.chunks[0], /^:\s{2048}\n$/)
+   assert.equal(ownerEvents.chunks[1], ': connected\n\n')
   assert.equal(parseSseEvents(ownerEvents).at(0).data.type, 'connected')
 
   const created = await invoke(handler, {

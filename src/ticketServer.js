@@ -340,6 +340,19 @@ function writeSseEvent(res, event, data) {
   res.write(`data: ${JSON.stringify(data)}\n\n`)
 }
 
+function sendSseHeaders(res) {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+    'X-Frame-Options': 'ALLOWALL',
+    'Content-Security-Policy': 'frame-ancestors *',
+  })
+  res.write(`:${' '.repeat(2048)}\n`)
+  res.write(': connected\n\n')
+}
+
 function createTicketEvent(type, ticket, actor) {
   return {
     type,
@@ -584,14 +597,7 @@ async function handleApi(req, res, reqUrl, context) {
   const path = reqUrl.pathname
 
   if (req.method === 'GET' && path === '/api/events') {
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      'X-Frame-Options': 'ALLOWALL',
-      'Content-Security-Policy': 'frame-ancestors *',
-    })
-    res.write(': connected\n\n')
+    sendSseHeaders(res)
     writeSseEvent(res, 'ticket_event', { type: 'connected', user_id: actor.id, role: actor.role })
 
     const subscriber = { actor, res }
@@ -1071,8 +1077,17 @@ function serveStatic(res, reqUrl, publicDir) {
   const staticAliases = new Map([
     ['/', '/index.html'],
     ['/tickets', '/tickets.html'],
+    ['/tickets/styles.css', '/styles.css'],
+    ['/tickets/tickets.js', '/tickets.js'],
+    ['/tickets/shared.js', '/shared.js'],
     ['/payments', '/payments.html'],
+    ['/payments/styles.css', '/styles.css'],
+    ['/payments/payments.js', '/payments.js'],
+    ['/payments/shared.js', '/shared.js'],
     ['/revenue', '/revenue.html'],
+    ['/revenue/styles.css', '/styles.css'],
+    ['/revenue/revenue.js', '/revenue.js'],
+    ['/revenue/shared.js', '/shared.js'],
   ])
   const requestedPath = staticAliases.get(reqUrl.pathname) || reqUrl.pathname
   const resolved = normalize(resolve(publicDir, `.${requestedPath}`))

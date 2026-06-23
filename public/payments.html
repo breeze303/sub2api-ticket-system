@@ -4,17 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>支付/充值系统</title>
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="payments/styles.css" />
   </head>
   <body>
     <div id="app">
       <header class="topbar">
-        <div>
-          <p class="eyebrow">Payment Desk</p>
-          <h1>支付/充值系统</h1>
-        </div>
         <div class="top-actions">
-          <button class="ghost-btn compact top-refresh" id="refreshBtn" type="button">刷新</button>
           <button class="icon-btn" id="themeToggle" type="button" title="切换暗黑模式" aria-label="切换暗黑模式">
             <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M20.3 14.6A8.4 8.4 0 0 1 9.4 3.7a8.6 8.6 0 1 0 10.9 10.9Z" />
@@ -30,29 +25,16 @@
 
       <main class="shell workbench-shell" id="mainShell">
         <section class="panel recharge-panel" id="rechargePanel">
-          <div class="panel-header responsive">
-            <div>
-              <h2>支付/充值系统</h2>
-              <p>选择固定面额，上传付款截图后等待管理员审核。</p>
-            </div>
-          </div>
           <div id="rechargeContent" class="recharge-content"></div>
         </section>
 
         <section class="panel admin-tools-panel hidden" id="adminToolsPanel">
-          <div class="panel-header responsive">
-            <div>
-              <h2>充值管理</h2>
-              <p>管理固定面额方案并审核用户付款凭证。</p>
-            </div>
-            <a class="ghost-btn compact" href="revenue" id="revenueStatsLink">查看收入统计</a>
-          </div>
           <div id="adminRechargeTools" class="admin-recharge-tools hidden"></div>
         </section>
       </main>
 
       <div id="toast" class="toast hidden"></div>
     </div>
-    <script src="payments.js" type="module"></script>
+    <script src="payments/payments.js" type="module"></script>
   </body>
 </html>
